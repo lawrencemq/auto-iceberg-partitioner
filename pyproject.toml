@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "auto-iceberg-partitioner"
+version = "0.1.0"
+description = "Workload-driven partitioning and clustering recommendations for Apache Iceberg tables, after AutoLiquid (PVLDB 19(12), 2026)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "pyiceberg>=0.9",
+    "pyarrow>=15",
+    "numpy>=1.24",
+    "sqlglot>=25",
+]
+
+[project.optional-dependencies]
+# DuckDB-backed benchmark harness: TPC-H generation, physical layout materialization, ground-truth pruning.
+bench = [
+    "duckdb>=1.1",
+    "pyiceberg[sql-sqlite]>=0.9",
+    "pyiceberg-core>=0.4",
+]
+test = [
+    "pytest>=8",
+    "auto-iceberg-partitioner[bench]",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/auto_iceberg_partitioner"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+markers = ["slow: larger-scale DuckDB experiments"]
