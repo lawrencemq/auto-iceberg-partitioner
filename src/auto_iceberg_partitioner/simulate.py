@@ -31,6 +31,9 @@ class Sample:
     num_rows: int
     fraction: float  # sampled rows / table rows
     files_sampled: int
+    # Rows from uniformly chosen files (not the extreme files): an unbiased reference for
+    # rank-space estimates. None means every row is uniform.
+    uniform_rows: np.ndarray | None = None
 
     @classmethod
     def from_table(
@@ -74,16 +77,31 @@ class Sample:
         proj = schema.select(*[schema.find_column_name(profile.columns[c].field_id) for c in cols])
         arrow = ArrowScan(table.metadata, table.io, proj, AlwaysTrue()).to_table(chosen)
         nrows = arrow.num_rows
+        counts = np.array([t.file.record_count for t in chosen], dtype=np.int64)
+        extreme = set(_extreme_files(profile, cols)) if include_extremes else set()
+        uniform = None
+        if extreme and counts.sum() == nrows:
+            uniform = np.repeat(np.array([i not in extreme for i in chosen_idx]), counts)
         if nrows > max_rows:
             keep = np.sort(rng.choice(nrows, size=max_rows, replace=False))
             arrow = arrow.take(keep)
+            uniform = uniform[keep] if uniform is not None else None
             nrows = max_rows
         encoded = {}
         for c, field_name in zip(cols, names):
             src = next(n for n in arrow.column_names if n.lower() == field_name)
             encoded[c] = V.encode_array(arrow.column(src), profile.columns[c].type)
         frac = nrows / profile.total_rows if profile.total_rows else 0.0
-        return cls(encoded, nrows, frac, len(chosen))
+        if uniform is not None and uniform.sum() < 2:
+            uniform = None
+        return cls(encoded, nrows, frac, len(chosen), uniform)
+
+    def reference(self, values: np.ndarray, valid: np.ndarray) -> np.ndarray:
+        """Sorted values of the uniformly sampled rows among ``valid`` (a rank-space reference)."""
+        keep = valid if self.uniform_rows is None else valid & self.uniform_rows
+        if keep.sum() < 2:
+            keep = valid
+        return np.sort(values[keep])
 
     def ranks(self, column: str) -> tuple[np.ndarray, np.ndarray]:
         """Cached dense-rank codes and sorted uniques of a sampled column."""
@@ -187,6 +205,50 @@ class SimulationInfo:
     low_density: bool  # shadow files hold fewer than min rows at the real file size
 
 
+def _impute_extremes(
+    sorted_values: np.ndarray,
+    lo: np.ndarray,
+    hi: np.ndarray,
+    m: np.ndarray,
+    n: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Widen sampled per-file min/max toward what the file's ``n`` real rows would show.
+
+    A shadow file holds ``m`` sampled rows standing for ``n`` real ones; the extremes of ``m``
+    draws are less extreme than those of ``n``, which makes tail predicates (``amount >= 500``)
+    look more selective than they are, most of all for small files. Working in the sample's
+    global row-rank space, where values independent of the layout are uniform within a file,
+    the file's sampled rank range ``[a, b]`` gives the support estimate
+    ``[a - (b-a)/(m-1), b + (b-a)/(m-1)]``, and the expected extremes of ``n`` draws from it are
+    at ``1/(n+1)`` and ``n/(n+1)`` of the support. Values tied across the file (a column the
+    layout determines) have ``a == b`` and are left alone. Identity at ``n == m``.
+
+    ``sorted_values`` must come from uniformly sampled rows only: the extreme files that
+    extreme-aware sampling adds crowd the ends of rank space and would over-widen every file
+    toward the table's true min and max. Widening never moves a bound past the reference's
+    own range, so the true extremes stay in the files that hold them.
+    """
+    N = len(sorted_values)
+    valid = ~np.isnan(lo) & (m >= 2) & (n > m)
+    if N < 2 or not valid.any():
+        return lo, hi
+
+    def midrank(v):
+        return (np.searchsorted(sorted_values, v, "left") + np.searchsorted(sorted_values, v, "right") - 1) / 2
+
+    a = np.where(valid, midrank(np.where(valid, lo, sorted_values[0])), 0.0)
+    b = np.where(valid, midrank(np.where(valid, hi, sorted_values[0])), 0.0)
+    gap = np.where(valid, (b - a) / np.maximum(m - 1, 1), 0.0)
+    s_lo, s_hi = a - gap, b + gap
+    span = s_hi - s_lo
+    new_lo = s_lo + span / (n + 1)
+    new_hi = s_lo + span * n / (n + 1)
+    lo_v = sorted_values[np.clip(np.round(new_lo), 0, N - 1).astype(np.int64)]
+    hi_v = sorted_values[np.clip(np.round(new_hi), 0, N - 1).astype(np.int64)]
+    widen = valid & (b > a)
+    return np.where(widen, np.fmin(lo, lo_v), lo), np.where(widen, np.fmax(hi, hi_v), hi)
+
+
 def simulate_layout(
     sample: Sample,
     layout: Layout,
@@ -216,6 +278,8 @@ def simulate_layout(
 
     real_rows = np.round(lengths / sample.fraction) if sample.fraction > 0 else lengths
     files = FileSet(rows=real_rows, bytes=real_rows * bytes_per_row, types=dict(types))
+    impute = 0 < sample.fraction < 1 and m > 0
+    partition_sources = {pf.column for pf in layout.partition}
     for c, arr in cols.items():
         if m == 0:
             files.lo[c], files.hi[c] = FileSet.unknown_bounds(V.kind_of(types[c]), 0)
@@ -231,6 +295,11 @@ def simulate_layout(
             hi_c = np.fmax.reduceat(cf, starts)
             lo, hi = FileSet.unknown_bounds(V.STRING, m)
             ok = ~np.isnan(lo_c)
+            if impute and c not in partition_sources:
+                nn = np.add.reduceat((~nulls).astype(np.int64), starts)
+                all_codes = sample.ranks(c)[0]
+                ref = sample.reference(all_codes, all_codes != len(uniq)).astype(np.float64)
+                lo_c, hi_c = _impute_extremes(ref, lo_c, hi_c, nn, nn / sample.fraction)
             lo[ok] = uniq[lo_c[ok].astype(np.int64)]
             hi[ok] = uniq[hi_c[ok].astype(np.int64)]
         else:
@@ -238,6 +307,10 @@ def simulate_layout(
             nulls = np.isnan(a)
             lo = np.fmin.reduceat(a, starts)
             hi = np.fmax.reduceat(a, starts)
+            if impute and c not in partition_sources:
+                nn = np.add.reduceat((~nulls).astype(np.int64), starts)
+                ref = sample.reference(arr, ~np.isnan(arr))
+                lo, hi = _impute_extremes(ref, lo, hi, nn, nn / sample.fraction)
             lo = np.where(np.isnan(lo), -np.inf, lo)
             hi = np.where(np.isnan(hi), np.inf, hi)
         files.lo[c], files.hi[c] = lo, hi
@@ -250,5 +323,7 @@ def simulate_layout(
             nb = int(pf.transform[len("bucket["):-1])
             vals = pvals[str(pf)][starts] if m else np.zeros(0)
             files.buckets[(pf.column, nb)] = np.nan_to_num(vals, nan=-1).astype(np.int64)
+    # Sparse also when partitions cut files short of the target (many small partitions).
+    low_density = low_density or (m > 0 and float(np.median(lengths)) < min_rows_per_file)
     info = SimulationInfo(m, per, len(g_start), bool(low_density))
     return files, info

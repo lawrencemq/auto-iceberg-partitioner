@@ -6,6 +6,7 @@ PVLDB 19(12), 2026) for Iceberg partition specs and write orderings.
 
 from .advisor import Advisor, CandidateReport, Recommendation
 from .config import AdvisorConfig
+from .joins import Dimension
 from .metadata import TableProfile
 from .model import Layout, PartitionFieldSpec, Predicate, Scan, SortSpec
 from .state import FeedbackStore
@@ -15,6 +16,7 @@ __all__ = [
     "Advisor",
     "AdvisorConfig",
     "CandidateReport",
+    "Dimension",
     "FeedbackStore",
     "Layout",
     "PartitionFieldSpec",

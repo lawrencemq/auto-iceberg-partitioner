@@ -40,20 +40,25 @@ between incremental and full re-clustering.
 ## Module map
 
 ```
-workload.py     SQL -> Scan(predicates, projected columns, weight); constant folding, OR envelopes
+workload.py     SQL -> Scan(predicates, projected columns, weight); constant folding, OR envelopes,
+                dynamic (semi-join) filters from dimension data
+joins.py        Dimension tables: matching join keys for a dimension filter -> IN / BETWEEN
 values.py       one comparable value domain per column (floats / strings)
 metadata.py     TableProfile: FileSet of per-file bounds, null counts, bucket ids; history; writes
 predicates.py   file-level pruning (min/max + bucket projection), row-level masks, pyiceberg exprs
 selectivity.py  sigma(q, c): SampleSelectivity (exact on sample), BoundsSelectivity (manifests)
 transforms.py   Iceberg partition transforms on encoded arrays (Iceberg-spec bucket hashing)
 candidates.py   Eq. 2 scoring, partition / sort candidate generation, heuristic layout benefit
-simulate.py     sampling, writer-order simulation, shadow FileSet construction
+simulate.py     sampling, writer-order simulation, shadow FileSet construction, rank-space
+                imputation of per-file extremes for sparse samples
 replay.py       workload replay -> per-scan bytes/files read and "scans saved"
 policy.py       thresholds, write intensity, Eq. 1 cost model, benefit gap
 state.py        FeedbackStore (delta_K, verified flag, change count)
 advisor.py      Advisor / Recommendation: stages 1-7 run once per call
 ddl.py          Spark and Trino DDL
 bench.py        DuckDB TPC-H generation, layout materialization, ground-truth pruning
+warehouse.py    synthetic retail star schema (all common Iceberg types), backfill / batch /
+                streaming ingestion, templated weighted workload
 ```
 
 ## Benefit units
@@ -97,7 +102,7 @@ Everything is checked against independent ground truth produced with DuckDB and 
 
 ## Next steps
 
-- Skewed and real-world workloads, such as TPC-DS and replayed query logs with skewed data.
+- Real-world workloads: replayed production query logs (the retail warehouse is synthetic).
 - Query latency via DuckDB's iceberg extension, beyond pruning counts.
 - Multi-field partition specs; nested columns; delete files.
 - Ingesting Iceberg `ScanReport` metrics as telemetry, and observed pruning for Eq. 3.

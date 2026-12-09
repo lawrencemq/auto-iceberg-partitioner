@@ -228,15 +228,33 @@ class TableProfile:
         top = rows[: max(1, (len(rows) + 1) // 2)]
         return float(np.median(top))
 
-    def rows_per_file(self, override: float | None = None) -> float:
+    @property
+    def target_rows_per_file(self) -> float | None:
+        """Rows in a file of ``write.target-file-size-bytes``, at the table's on-disk row size."""
+        if not self.bytes_per_row:
+            return None
+        return max(1.0, self.target_file_size_bytes / self.bytes_per_row)
+
+    def has_small_files(self, fraction: float = 0.1) -> bool:
+        """Streaming-style tables: even the larger files are far below the target size."""
+        observed, target = self.observed_rows_per_file, self.target_rows_per_file
+        return bool(observed and target and self.num_files > 1 and observed < fraction * target)
+
+    def rows_per_file(self, override: float | None = None, small_file_fraction: float = 0.1) -> float:
+        """Rows per data file a re-layout would produce.
+
+        Normally learned from the table's full-size files. If the files are tiny compared with
+        the target size (micro-batch streaming), a re-layout implies compaction, so candidates
+        are simulated at the target size instead.
+        """
         if override:
             return float(override)
         observed = self.observed_rows_per_file
         if observed and self.num_files > 1:
+            if self.has_small_files(small_file_fraction):
+                return float(self.target_rows_per_file)
             return observed
-        if self.bytes_per_row:
-            return max(1.0, self.target_file_size_bytes / self.bytes_per_row)
-        return 1.0
+        return self.target_rows_per_file or 1.0
 
     def full_file_bytes(self, rows_per_file: float) -> float:
         return rows_per_file * self.bytes_per_row

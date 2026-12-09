@@ -44,6 +44,7 @@ class Scan:
     weight: float = 1.0
     signature: str = ""
     source: str = field(default="", compare=False, repr=False)
+    dynamic_columns: frozenset[str] = frozenset()  # columns filtered only via joins
 
     @property
     def filtered_columns(self) -> frozenset[str]:

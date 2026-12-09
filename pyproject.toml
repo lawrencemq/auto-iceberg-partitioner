@@ -27,6 +27,11 @@ test = [
     "pytest>=8",
     "auto-iceberg-partitioner[bench]",
 ]
+# experiments/report.py: re-runs the experiments and renders the README charts.
+report = [
+    "auto-iceberg-partitioner[bench]",
+    "matplotlib>=3.8",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/auto_iceberg_partitioner"]

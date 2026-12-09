@@ -21,6 +21,7 @@ from .candidates import (
     workload_stats,
 )
 from .config import AdvisorConfig
+from .joins import Dimension
 from .metadata import TableProfile
 from .model import Layout, SortSpec
 from .policy import CostModel, required_benefit, write_intensity
@@ -157,6 +158,7 @@ class Advisor:
     ``table`` is a pyiceberg ``Table`` (``catalog.load_table(...)`` or
     ``StaticTable.from_metadata(...)``). ``workload`` is a :class:`Workload` or an
     iterable of SQL strings / ``(sql, weight)`` pairs referencing the table.
+    ``dimensions`` lets joins to filtered dimension tables count as (dynamic) filters.
     """
 
     def __init__(
@@ -169,6 +171,7 @@ class Advisor:
         config: AdvisorConfig | None = None,
         feedback: FeedbackStore | None = None,
         now_ms: int | None = None,
+        dimensions: Iterable[Dimension] | None = None,
     ):
         self.table = table
         self.config = config or AdvisorConfig()
@@ -181,13 +184,18 @@ class Advisor:
             self.workload = workload
         else:
             short = table_name or (ident[-1] if ident else "table")
-            self.workload = Workload.from_sql(workload, short, table.schema(), dialect)
+            self.workload = Workload.from_sql(workload, short, table.schema(), dialect, dimensions=dimensions)
 
     def recommend(self, verify: bool = True) -> Recommendation:
         cfg, prof, wl = self.config, self.profile, self.workload
         notes: list[str] = []
         uuid = prof.table_uuid
-        rows_per_file = prof.rows_per_file(cfg.rows_per_file)
+        rows_per_file = prof.rows_per_file(cfg.rows_per_file, cfg.small_file_fraction)
+        if cfg.rows_per_file is None and prof.has_small_files(cfg.small_file_fraction):
+            notes.append(
+                f"small files: typical file holds {prof.observed_rows_per_file:,.0f} rows vs "
+                f"{rows_per_file:,.0f} at the target size; candidates are simulated as compacted"
+            )
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
         baseline = replay(wl, prof.files, colprojs, file_cost)

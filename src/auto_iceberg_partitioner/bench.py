@@ -176,12 +176,16 @@ def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = No
             con = duckdb.connect()
         cur = con.cursor()
         try:
-            cur.register("_aip_src", data)
+            # DuckDB computes the order only; rows are taken from the original Arrow data so
+            # types DuckDB would convert on the way back (e.g. arrow.uuid) are preserved.
+            keys = data.select(list(s.columns)).append_column(
+                "_aip_row", pa.array(np.arange(data.num_rows, dtype=np.int64)))
+            cur.register("_aip_src", keys)
             cols = ", ".join(f'"{c}" NULLS LAST' for c in s.columns)
-            out = _fetch(cur.execute(f"SELECT * FROM _aip_src ORDER BY {cols}"))
+            order = _fetch(cur.execute(f"SELECT _aip_row FROM _aip_src ORDER BY {cols}, _aip_row"))
         finally:
             cur.close()
-        return out.cast(data.schema)
+        return data.take(order.column(0))
     types = column_types(_iceberg_schema(data))
     cols = {c: V.encode_array(data.column(c), types[c]) for c in s.columns}
     order = layout_order(Layout((), s), cols, types)[0]
@@ -191,12 +195,25 @@ def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = No
 def write_table(
     catalog: Any,
     identifier: str,
-    data: pa.Table,
+    data: pa.Table | Sequence[pa.Table],
     layout: Layout | None = None,
     target_file_size_bytes: int | None = None,
     con: Any | None = None,
+    rows_per_file: float | None = None,
 ):
-    """(Re)create ``identifier`` holding ``data`` physically laid out as ``layout``."""
+    """(Re)create ``identifier`` holding ``data`` physically laid out as ``layout``.
+
+    ``data`` may be a list of tables: each becomes its own append (snapshot), ordered by the
+    layout within the batch only, as an ingestion job would write it. ``rows_per_file`` sets
+    the writer's target size so files hold about that many rows (pyiceberg sizes files by
+    in-memory Arrow bytes, not on-disk bytes).
+    """
+    batches = [data] if isinstance(data, pa.Table) else list(data)
+    data = batches[0]
+    if rows_per_file:
+        total_rows = sum(b.num_rows for b in batches)
+        arrow_bytes = sum(b.nbytes for b in batches)
+        target_file_size_bytes = max(1, int(rows_per_file * arrow_bytes / max(total_rows, 1)))
     if catalog.table_exists(identifier):
         catalog.drop_table(identifier)
     # Learn the field ids the catalog assigns, so the spec can be created with the table
@@ -223,7 +240,10 @@ def write_table(
         props["write.target-file-size-bytes"] = str(int(target_file_size_bytes))
     table = catalog.create_table(identifier, schema=schema, partition_spec=spec, sort_order=sort,
                                  properties=props)
-    table.append(order_for_layout(data, layout, con).cast(table.schema().as_arrow()))
+    arrow_schema = table.schema().as_arrow()
+    for batch in batches:
+        if batch.num_rows:
+            table.append(order_for_layout(batch, layout, con).cast(arrow_schema))
     return catalog.load_table(identifier)
 
 
@@ -255,8 +275,24 @@ def _sql_literal(v: float | str, t: T.IcebergType) -> str:
     lit = V.to_iceberg_literal(v, t)
     if isinstance(t, T.DateType):
         return f"DATE '{lit}'"
+    if isinstance(t, T.TimestamptzType):
+        return f"TIMESTAMPTZ '{lit}'"
     if V.is_timestamp(t):
-        return f"TIMESTAMP '{lit.replace('+00:00', '')}'"
+        return f"TIMESTAMP '{lit}'"
+    if isinstance(t, T.TimeType):
+        micros = int(v)
+        h, rem = divmod(micros, 3_600_000_000)
+        m, rem = divmod(rem, 60_000_000)
+        sec, us = divmod(rem, 1_000_000)
+        return f"TIME '{h:02d}:{m:02d}:{sec:02d}.{us:06d}'"
+    if isinstance(t, T.BooleanType):
+        return "TRUE" if lit else "FALSE"
+    if isinstance(t, T.UUIDType):
+        return f"UUID '{lit}'"
+    if isinstance(t, T.FloatType):
+        return f"CAST({lit!r} AS REAL)"
+    if isinstance(t, T.DecimalType):
+        return f"CAST('{lit}' AS DECIMAL({t.precision}, {t.scale}))"
     if isinstance(lit, str):
         return "'" + lit.replace("'", "''") + "'"
     return str(lit)

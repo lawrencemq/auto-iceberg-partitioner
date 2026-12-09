@@ -48,6 +48,9 @@ class AdvisorConfig:
     min_rows_per_shadow_file: int = 50
     rows_per_file: float | None = None
     """Rows per full data file. Default: learned from the table's current files."""
+    small_file_fraction: float = 0.1
+    """If even the larger files hold fewer rows than this fraction of the target file size,
+    the table is treated as streaming-style and candidates are simulated at the target size."""
     seed: int = 0
 
     # --- cost model (Eq. 1)
