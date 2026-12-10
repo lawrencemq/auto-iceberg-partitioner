@@ -23,14 +23,21 @@ bench = [
     "pyiceberg[sql-sqlite]>=0.9",
     "pyiceberg-core>=0.4",
 ]
+
+# Development tooling (uv: `uv sync` installs the default "dev" group).
+[dependency-groups]
 test = [
-    "pytest>=8",
     "auto-iceberg-partitioner[bench]",
+    "pytest>=8",
 ]
 # experiments/report.py: re-runs the experiments and renders the README charts.
 report = [
     "auto-iceberg-partitioner[bench]",
     "matplotlib>=3.8",
+]
+dev = [
+    { include-group = "test" },
+    { include-group = "report" },
 ]
 
 [tool.hatch.build.targets.wheel]

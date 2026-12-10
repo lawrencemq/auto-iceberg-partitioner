@@ -15,8 +15,7 @@ giving (predicted, observed) pairs for the verifier-accuracy plot.
 
 Usage::
 
-    pip install -e '.[report]'
-    python experiments/report.py --sf 1          # writes docs/img/*.png and results/report.{json,md}
+    uv run experiments/report.py --sf 1          # writes docs/img/*.png and results/report.{json,md}
 """
 
 from __future__ import annotations

@@ -359,14 +359,20 @@ The ground-truth tests have caught real bugs:
 
 ## Development
 
+The project is managed with [uv](https://docs.astral.sh/uv/); `uv.lock` pins every dependency.
+
 ```bash
-uv venv && uv pip install -e ".[test]"
-pytest                                      # ~3 min at SF0.1; AIP_TPCH_SF=0.01 for faster runs
-uv pip install -e ".[report]"
-python experiments/report.py --sf 1         # re-runs all scenarios, writes docs/img/*.png and results/report.md
-python experiments/report.py --charts-only  # re-render charts from results/report.json
-python experiments/viability.py --sf 1      # per-candidate TPC-H detail
+uv sync                                         # creates .venv with the library + dev group (tests, report)
+uv run pytest                                   # ~3 min at SF0.1; AIP_TPCH_SF=0.01 uv run pytest for faster runs
+uv run experiments/report.py --sf 1             # re-runs all scenarios, writes docs/img/*.png and results/report.md
+uv run experiments/report.py --charts-only      # re-render charts from results/report.json
+uv run experiments/viability.py --sf 1          # per-candidate TPC-H detail
 ```
+
+To use the library in another project (it is not on PyPI yet), add it from git:
+`uv add 'auto-iceberg-partitioner @ git+https://github.com/lawrencemq/auto-iceberg-partitioner'`.
+Add the `bench` extra (`auto-iceberg-partitioner[bench] @ git+...`) for the DuckDB harness and
+warehouse generator.
 
 If DuckDB cannot download its `tpch` extension itself, for example behind an HTTPS proxy,
 `bench.load_tpch_extension` downloads it with Python's `urllib`, which honours `HTTPS_PROXY`.
