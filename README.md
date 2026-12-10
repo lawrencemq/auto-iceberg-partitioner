@@ -50,6 +50,13 @@ candidates. **Shadow verification** then simulates each candidate on a data samp
 measured gain beats both hysteresis and the cost of rewriting. This library makes that loop
 available to any Iceberg table, offline, from metadata plus query logs.
 
+## Installation
+
+```bash
+uv add auto-iceberg-partitioner            # or: pip install auto-iceberg-partitioner
+uv add 'auto-iceberg-partitioner[bench]'   # + DuckDB harness and synthetic warehouse generator
+```
+
 ## Quick start
 
 ```python
@@ -368,11 +375,6 @@ uv run experiments/report.py --sf 1             # re-runs all scenarios, writes 
 uv run experiments/report.py --charts-only      # re-render charts from results/report.json
 uv run experiments/viability.py --sf 1          # per-candidate TPC-H detail
 ```
-
-To use the library in another project (it is not on PyPI yet), add it from git:
-`uv add 'auto-iceberg-partitioner @ git+https://github.com/lawrencemq/auto-iceberg-partitioner'`.
-Add the `bench` extra (`auto-iceberg-partitioner[bench] @ git+...`) for the DuckDB harness and
-warehouse generator.
 
 If DuckDB cannot download its `tpch` extension itself, for example behind an HTTPS proxy,
 `bench.load_tpch_extension` downloads it with Python's `urllib`, which honours `HTTPS_PROXY`.
