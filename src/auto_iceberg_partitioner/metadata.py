@@ -41,6 +41,12 @@ class FileSet:
     nulls: dict[str, np.ndarray] = field(default_factory=dict)
     # (column, num_buckets) -> bucket id per file (-1: file not bucketed this way)
     buckets: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
+    # column -> per file: is the file's partition spec a transform of this column?
+    partitioned: dict[str, np.ndarray] = field(default_factory=dict)
+
+    def partitioned_on(self, column: str) -> np.ndarray:
+        got = self.partitioned.get(column)
+        return got if got is not None else np.zeros(len(self), dtype=bool)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -137,10 +143,13 @@ class TableProfile:
             if spec is None:
                 continue
             for pos, pf in enumerate(spec.fields):
+                if isinstance(pf.transform, VoidTransform):
+                    continue
+                col = schema.find_column_name(pf.source_id)
+                if col is None:
+                    continue
+                files.partitioned.setdefault(col.lower(), np.zeros(n, dtype=bool))[i] = True
                 if isinstance(pf.transform, BucketTransform):
-                    col = schema.find_column_name(pf.source_id)
-                    if col is None:
-                        continue
                     key = (col.lower(), pf.transform.num_buckets)
                     arr = files.buckets.setdefault(key, np.full(n, -1, dtype=np.int64))
                     val = f.partition[pos]

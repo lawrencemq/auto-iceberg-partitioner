@@ -52,7 +52,14 @@ def replay(
     files: FileSet,
     colprojs: np.ndarray,
     file_cost_bytes: float = 0.0,
+    dynamic_filter_scope: str = "stats",
 ) -> ReplayResult:
+    """``dynamic_filter_scope`` says what join-induced (dynamic) filters can prune:
+    ``"stats"`` - file min/max statistics and partition values (Trino, the pyiceberg
+    planner); ``"partition"`` - partition values only (Spark: Iceberg's runtime filter
+    evaluates each file's partition tuple, and Spark plans dynamic partition pruning
+    only on partition source columns).
+    """
     n = len(workload)
     total_bytes = files.total_bytes
     bf = np.ones(n)
@@ -61,7 +68,14 @@ def replay(
     for i, scan in enumerate(workload.scans):
         if not scan.predicates or len(files) == 0:
             continue
-        m = file_mask(scan.predicates, files, cache)
+        if dynamic_filter_scope == "partition" and scan.dynamic_columns:
+            static = [p for p in scan.predicates if p.column not in scan.dynamic_columns]
+            m = file_mask(static, files, cache)
+            for p in scan.predicates:
+                if p.column in scan.dynamic_columns:
+                    m &= file_mask((p,), files, cache) | ~files.partitioned_on(p.column)
+        else:
+            m = file_mask(scan.predicates, files, cache)
         fr[i] = float(m.sum())
         bf[i] = float(files.bytes[m].sum() / total_bytes) if total_bytes > 0 else 1.0
     overhead = fr * file_cost_bytes / total_bytes if total_bytes > 0 else np.zeros(n)

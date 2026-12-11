@@ -101,10 +101,120 @@ def _nice(x: float) -> int:
     return int(10 * e)  # pragma: no cover
 
 
+def fmt_bytes(b: float) -> str:
+    for unit, k in (("GiB", 2**30), ("MiB", 2**20), ("KiB", 2**10)):
+        if b >= k:
+            return f"{b / k:,.1f} {unit}"
+    return f"{b:,.0f} B"
+
+
+@dataclass
+class PartitionSizing:
+    """Expected data files of a partition spec once compacted to the target file size.
+
+    Each partition of ``b`` bytes becomes ``floor(b / target)`` files, plus one if the
+    remainder exceeds 75% of the target, of equal size (how Iceberg's rewrite balances its
+    output files). Shares are over the whole table.
+    """
+
+    partitions: float
+    files: float
+    target_file_bytes: float
+    min_file_bytes: float
+    healthy_bytes_share: float  # bytes in files >= min_file_bytes
+    small_file_share: float  # files < min_file_bytes, by count
+    median_file_bytes: float
+    estimated_from: str  # "sample" or "bounds"
+
+    def acceptable(self, config: AdvisorConfig) -> bool:
+        return (self.healthy_bytes_share >= config.min_healthy_bytes_share
+                and self.small_file_share <= config.max_small_file_share)
+
+    def reason(self, config: AdvisorConfig) -> str:
+        small = fmt_bytes(self.min_file_bytes)
+        if self.healthy_bytes_share < config.min_healthy_bytes_share:
+            return (f"{1 - self.healthy_bytes_share:.0%} of bytes would sit in files under {small} "
+                    f"(allowed {1 - config.min_healthy_bytes_share:.0%}); median file "
+                    f"{fmt_bytes(self.median_file_bytes)}")
+        if self.small_file_share > config.max_small_file_share:
+            return (f"{self.small_file_share:.0%} of files would be under {small} "
+                    f"(median file {fmt_bytes(self.median_file_bytes)})")
+        return "ok"
+
+    def describe(self) -> str:
+        return (f"~{self.partitions:,.0f} partitions, ~{self.files:,.0f} files of target "
+                f"{fmt_bytes(self.target_file_bytes)}, median {fmt_bytes(self.median_file_bytes)}, "
+                f"{self.healthy_bytes_share:.0%} of bytes in files >= {fmt_bytes(self.min_file_bytes)}")
+
+
+def size_partitions(
+    partition_bytes: np.ndarray, target_file_bytes: float, min_file_bytes: float, source: str
+) -> PartitionSizing:
+    b = np.asarray(partition_bytes, dtype=np.float64)
+    b = b[b > 0]
+    total = float(b.sum())
+    if total <= 0:
+        return PartitionSizing(0, 0, target_file_bytes, min_file_bytes, 0.0, 1.0, 0.0, source)
+    # Iceberg's rewrite (SizeBasedFileRewriter.numOutputFiles): whole target-size files, plus
+    # one more only if the remainder exceeds 75% of the target; otherwise the remainder is
+    # spread over the others (files up to ~1.75x target). Then sizes are balanced.
+    tgt = max(target_file_bytes, 1.0)
+    n = np.floor(b / tgt)
+    n = np.where(b - n * tgt > 0.75 * tgt, n + 1, n)
+    n = np.maximum(1.0, n)
+    size = b / n
+    healthy = size >= min_file_bytes
+    order = np.argsort(size)
+    cum = np.cumsum(n[order])
+    median = float(size[order][np.searchsorted(cum, cum[-1] / 2.0)])
+    return PartitionSizing(
+        partitions=float(len(b)), files=float(n.sum()), target_file_bytes=float(target_file_bytes),
+        min_file_bytes=float(min_file_bytes), healthy_bytes_share=float(b[healthy].sum() / total),
+        small_file_share=float(n[~healthy].sum() / n.sum()), median_file_bytes=median,
+        estimated_from=source,
+    )
+
+
+def partition_bytes(
+    transform: str, column: str, t: T.IcebergType, profile: TableProfile, estimator,
+) -> tuple[np.ndarray, str] | None:
+    """Estimated on-disk bytes of each partition of ``transform(column)``.
+
+    From the sample when there is one: each sampled row stands for ``1 / fraction`` rows.
+    Partitions too rare to be sampled are missing, which only hides tiny partitions; when
+    most sampled partitions are singletons the count is scaled up the same way as
+    :func:`_count_partitions`. Without a sample, partitions are taken as equal-sized.
+    """
+    total = float(profile.total_bytes)
+    if isinstance(estimator, SampleSelectivity):
+        arr = estimator.sample.columns.get(column)
+        if arr is not None and len(arr):
+            codes, uniq = V.factorize(apply_transform(transform, arr, t))
+            counts = np.bincount(codes).astype(np.float64)
+            counts = counts[counts > 0]
+            frac = estimator.sample.fraction
+            if frac < 1.0 and len(uniq) >= 0.5 * len(arr):
+                # mostly singletons: the table has ~1/frac times more, equally tiny partitions
+                counts = np.full(int(round(len(uniq) / frac)), counts.sum() / round(len(uniq) / frac))
+            return counts / counts.sum() * total, "sample"
+    p = _count_partitions(transform, column, t, profile, estimator)
+    if p is None or p < 1:
+        return None
+    return np.full(int(max(1, round(p))), total / round(max(1, p))), "bounds"
+
+
 @dataclass
 class PartitionCandidate:
     field: PartitionFieldSpec
     partitions: float  # estimated number of partitions
+    sizing: PartitionSizing | None = None
+
+
+@dataclass
+class PartitionRejection:
+    field: PartitionFieldSpec
+    sizing: PartitionSizing
+    reason: str
 
 
 def _count_partitions(
@@ -146,23 +256,42 @@ def partition_candidates(
     estimator,
     config: AdvisorConfig,
     rows_per_file: float,
+    rejected: list[PartitionRejection] | None = None,
 ) -> list[PartitionCandidate]:
-    min_bytes = config.min_partition_bytes or profile.full_file_bytes(rows_per_file)
-    if min_bytes <= 0 or profile.total_bytes <= 0:
+    """Partition fields worth considering, each checked against the file-size guardrails.
+
+    A spec is kept only if, compacted to the target file size (the table's target clamped to
+    [min_file_bytes / 0.75, max_file_bytes]), at least ``min_healthy_bytes_share`` of the bytes sit
+    in files of ``min_file_bytes`` or more and at most ``max_small_file_share`` of the files
+    are smaller. Rejected fields are appended to ``rejected`` with the reason.
+    """
+    min_file = config.effective_min_file_bytes
+    target = config.target_file_bytes(profile.full_file_bytes(rows_per_file))
+    if min_file <= 0 or profile.total_bytes <= 0:
         return []
-    max_p = min(config.max_partitions, profile.total_bytes / min_bytes)
+    max_p = min(config.max_partitions, profile.total_bytes / min_file)
     if max_p < 2:
-        return []
+        return []  # the whole table fits in one healthy file: nothing to partition
     out: list[PartitionCandidate] = []
 
     def consider(field: PartitionFieldSpec) -> bool:
         t = profile.types[field.column]
         if not transform_supports(field.transform, t):
             return False
-        p = _count_partitions(field.transform, field.column, t, profile, estimator)
-        if p is None or p < 2 or p > max_p:
+        est = partition_bytes(field.transform, field.column, t, profile, estimator)
+        if est is None:
             return False
-        out.append(PartitionCandidate(field, p))
+        pbytes, source = est
+        if len(pbytes) < 2:
+            return False
+        sizing = size_partitions(pbytes, target, min_file, source)
+        if sizing.partitions > config.max_partitions or not sizing.acceptable(config):
+            if rejected is not None:
+                why = (f"{sizing.partitions:,.0f} partitions (max {config.max_partitions:,})"
+                       if sizing.partitions > config.max_partitions else sizing.reason(config))
+                rejected.append(PartitionRejection(field, sizing, why))
+            return False
+        out.append(PartitionCandidate(field, sizing.partitions, sizing))
         return True
 
     for cs in scores[: config.top_single_columns]:
@@ -173,7 +302,7 @@ def partition_candidates(
         if V.is_temporal(t):
             grains = ["hour", "day", "month", "year"] if V.is_timestamp(t) else ["day", "month", "year"]
             accepted = 0
-            for g in grains:  # finest valid grain first, plus one coarser
+            for g in grains:  # finest grain whose files are healthy, plus one coarser
                 if consider(PartitionFieldSpec(c, g)):
                     accepted += 1
                     if accepted == 2:
@@ -181,17 +310,21 @@ def partition_candidates(
             continue
         ndv = estimator.distinct(c) if isinstance(estimator, SampleSelectivity) else None
         if ndv is not None and 2 <= ndv <= max_p:
-            consider(PartitionFieldSpec(c, "identity"))
-            continue
+            if consider(PartitionFieldSpec(c, "identity")):
+                continue
         if point_share >= 0.5:
             n = 2 ** int(math.floor(math.log2(max(2.0, min(max_p, config.max_buckets)))))
-            consider(PartitionFieldSpec(c, f"bucket[{n}]"))
+            while n >= 2 and not consider(PartitionFieldSpec(c, f"bucket[{n}]")):
+                n //= 4  # fewer, larger buckets until files are healthy
         elif isinstance(t, (T.IntegerType, T.LongType)):
             lo, hi = profile.files.lo[c], profile.files.hi[c]
             if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
                 span = float(hi[np.isfinite(hi)].max() - lo[np.isfinite(lo)].min())
-                width = _nice(span * min_bytes / profile.total_bytes)
-                consider(PartitionFieldSpec(c, f"truncate[{width}]"))
+                width = _nice(span * target / profile.total_bytes)
+                for _ in range(3):  # widen until files are healthy
+                    if consider(PartitionFieldSpec(c, f"truncate[{width}]")):
+                        break
+                    width = _nice(width * 2.5)
     return out
 
 

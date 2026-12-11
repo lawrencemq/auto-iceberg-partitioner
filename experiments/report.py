@@ -136,7 +136,9 @@ def tpch(r: Runner, out: list[Scenario]):
         kw = {"target_file_size_bytes": max(1, data.nbytes // a.files), "con": con}
         table = r.write(data, None, **kw)
         prof = TableProfile.from_table(table)
-        cfg = AdvisorConfig(sample_bytes=prof.total_bytes * a.sample_fraction)
+        # Guardrails scaled to the test table: its file size plays the role of 512 MiB.
+        cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()),
+                                      sample_bytes=prof.total_bytes * a.sample_fraction)
         sc = Scenario(f"TPC-H {name}", name, expert)
         rec, adv = r.run(sc, table, sql, data, kw, source="TPC-H", config=cfg)
         out.append(sc)
@@ -179,6 +181,12 @@ def sample_sweep(r: Runner, table, adv, rec, data, kw) -> list[dict]:
     return out
 
 
+def scaled(table) -> AdvisorConfig:
+    """File-size guardrails scaled to a test table: its full file plays the role of 512 MiB."""
+    prof = TableProfile.from_table(table)
+    return AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+
+
 def retail(r: Runner, out: list[Scenario]):
     a = r.args
     wh = W.generate(rows=a.retail_rows, days=60, seed=0)
@@ -196,14 +204,15 @@ def retail(r: Runner, out: list[Scenario]):
                 tx.set_properties({"write.target-file-size-bytes": str(int(rpf * bpr))})
             table = r.catalog.load_table(f"bench.t{r.n}")
         sc = Scenario(f"Retail sales ({mode})", "sales", "event_ts")
-        r.run(sc, table, sql, backfill, kw, dims=dims, source="Retail warehouse")
+        r.run(sc, table, sql, backfill, kw, dims=dims, source="Retail warehouse", config=scaled(table))
         out.append(sc)
     joins = [(q, w) for n, q, w in W.templated(wh, variants=3, seed=0)
              if n in ("date_join", "item_join", "vip_semijoin")]
     table = r.write(backfill, None, **kw)
     for label, d in (("star joins, no dimension data", None), ("star joins, with dimensions", dims)):
         sc = Scenario(f"Retail sales ({label})", "sales", "sold_date_sk")
-        r.run(sc, table, joins, backfill, kw, dims=d, source="Retail warehouse", measure_dims=dims)
+        r.run(sc, table, joins, backfill, kw, dims=d, source="Retail warehouse", measure_dims=dims,
+              config=scaled(table))
         out.append(sc)
 
 

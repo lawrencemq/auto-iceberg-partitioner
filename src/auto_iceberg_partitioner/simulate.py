@@ -319,6 +319,7 @@ def simulate_layout(
         scaled = np.minimum(np.ceil(null_count / max(sample.fraction, 1e-12)), real_rows)
         files.nulls[c] = np.where(null_count == lengths, real_rows, scaled).astype(np.int64)
     for pf in layout.partition:
+        files.partitioned[pf.column] = np.ones(m, dtype=bool)
         if pf.transform.startswith("bucket["):
             nb = int(pf.transform[len("bucket["):-1])
             vals = pvals[str(pf)][starts] if m else np.zeros(0)

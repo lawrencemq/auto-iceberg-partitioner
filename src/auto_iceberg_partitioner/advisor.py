@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 import numpy as np
 
@@ -13,6 +13,9 @@ from . import ddl
 from .candidates import (
     HeuristicContext,
     ColumnScore,
+    PartitionRejection,
+    PartitionSizing,
+    fmt_bytes,
     generate_layouts,
     heuristic_benefit,
     partition_candidates,
@@ -23,7 +26,7 @@ from .candidates import (
 from .config import AdvisorConfig
 from .joins import Dimension
 from .metadata import TableProfile
-from .model import Layout, SortSpec
+from .model import LAYOUT_KINDS, Layout, SortSpec
 from .policy import CostModel, required_benefit, write_intensity
 from .replay import ReplayResult, replay
 from .selectivity import BoundsSelectivity, SampleSelectivity
@@ -70,6 +73,9 @@ class Recommendation:
     notes: list[str]
     table_name: str
     stats: dict[str, Any]
+    partition_only: CandidateReport | None = None  # best verified partition-only layout
+    partition_sizing: PartitionSizing | None = None  # expected files of the chosen spec
+    rejected_partitions: list[PartitionRejection] = field(default_factory=list)
 
     @property
     def baseline_benefit(self) -> float:
@@ -109,10 +115,19 @@ class Recommendation:
             if self.best.replay is not None:
                 lines.append(f"  predicted bytes skipped: {self.best.replay.bytes_skipped:.1%}")
             lines.append(
-                f"  cost: {self.costs.incremental:.2f} scans/window to cluster new data; "
-                f"full rewrite {self.costs.full_rewrite:.0f} scans -> "
+                f"  kind: {self.layout.kind}; cost: {self.costs.incremental:.2f} scans/window to "
+                f"maintain on new data; full rewrite {self.costs.full_rewrite:.0f} scans -> "
                 + ("rewrite existing data now" if self.full_rewrite else "let new writes adopt the layout")
             )
+            if self.partition_sizing is not None:
+                lines.append(f"  partition files: {self.partition_sizing.describe()}")
+            po = self.partition_only
+            if (po is not None and po.replay is not None and self.layout.partition
+                    and self.layout.sort is not None and self.best.replay is not None):
+                lines.append(
+                    f"  staged rollout: partition spec alone -> {po.replay.bytes_skipped:.1%} skipped; "
+                    f"adding the sort -> {self.best.replay.bytes_skipped:.1%}"
+                )
         elif self.action == REMOVE_CLUSTERING:
             lines.append("Recommendation: REMOVE the write ordering (write-heavy table)")
         else:
@@ -124,6 +139,8 @@ class Recommendation:
                 v = f"{c.verified:8.2f}" if c.verified is not None else "       -"
                 flag = "*" if c.passed_threshold else " "
                 lines.append(f"  {flag} {c.heuristic:8.2f} {c.adjusted:8.2f} {v}  {c.layout}")
+        for r in self.rejected_partitions[:5]:
+            lines.append(f"Rejected partition {r.field}: {r.reason}")
         for n in self.notes:
             lines.append(f"Note: {n}")
         return "\n".join(lines)
@@ -143,12 +160,38 @@ def _diverse_top_k(cands: list[CandidateReport], cfg: AdvisorConfig) -> list[Can
     return out
 
 
-def _pick_best(pool: list[CandidateReport], cfg: AdvisorConfig) -> CandidateReport | None:
+def _pick_best(
+    pool: list[CandidateReport],
+    cfg: AdvisorConfig,
+    baseline: float = 0.0,
+    incremental: Callable[[Layout], float] | None = None,
+    bar: float = float("-inf"),
+) -> CandidateReport | None:
+    """Partition first, then simplicity.
+
+    Net gain = score - baseline - cost of maintaining the layout on new writes. The best
+    net gain wins unless a cheaper kind of layout (partition < partition+sort < sort <
+    z-order) gets within ``layout_preference_margin`` of it and clears the bar. Within a
+    kind, the fewest columns within ``simplicity_tolerance`` wins.
+    """
     if not pool:
         return None
-    top = max(c.score for c in pool)
-    tol = cfg.simplicity_tolerance * max(abs(top), 1e-9)
-    close = [c for c in pool if c.score >= top - tol]
+    cost = incremental or (lambda layout: 0.0)
+
+    def net(c: CandidateReport) -> float:
+        return c.score - baseline - cost(c.layout)
+
+    best = max(pool, key=net)
+    keep = 1.0 + cfg.layout_preference_margin
+    cheaper = [c for c in pool
+               if c.layout.maintenance_rank < best.layout.maintenance_rank
+               and net(c) > 0 and c.score >= bar and net(c) * keep >= net(best)]
+    if cheaper:
+        rank = min(c.layout.maintenance_rank for c in cheaper)
+        best = max((c for c in cheaper if c.layout.maintenance_rank == rank), key=net)
+    same = [c for c in pool if c.layout.maintenance_rank == best.layout.maintenance_rank]
+    tol = cfg.simplicity_tolerance * max(abs(best.score), 1e-9)
+    close = [c for c in same if c.score >= best.score - tol]
     return min(close, key=lambda c: (len(c.layout.columns), -c.score))
 
 
@@ -175,6 +218,8 @@ class Advisor:
     ):
         self.table = table
         self.config = config or AdvisorConfig()
+        self.dialect = dialect
+        self.dynamic_filter_scope = self.config.dynamic_scope_for(dialect)
         self.feedback = feedback
         self.now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
         ident = getattr(table, "name", lambda: ("table",))()
@@ -188,7 +233,14 @@ class Advisor:
 
     def recommend(self, verify: bool = True) -> Recommendation:
         cfg, prof, wl = self.config, self.profile, self.workload
+        scope = self.dynamic_filter_scope
         notes: list[str] = []
+        dyn = sorted(set().union(*(s.dynamic_columns for s in wl.scans))) if len(wl) else []
+        if scope == "partition" and dyn:
+            notes.append(
+                f"join filters on {', '.join(dyn)} prune by partition values only (Spark runtime "
+                "filtering): partitioning on a join key helps joins, sorting on it does not"
+            )
         uuid = prof.table_uuid
         rows_per_file = prof.rows_per_file(cfg.rows_per_file, cfg.small_file_fraction)
         if cfg.rows_per_file is None and prof.has_small_files(cfg.small_file_fraction):
@@ -198,7 +250,7 @@ class Advisor:
             )
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
-        baseline = replay(wl, prof.files, colprojs, file_cost)
+        baseline = replay(wl, prof.files, colprojs, file_cost, scope)
         current = prof.current_layout
         stats = {
             "files": prof.num_files,
@@ -228,10 +280,19 @@ class Advisor:
         eligible = float(sum(s.weight for s in wl.scans if s.predicates))
         written = prof.bytes_written(cfg.window_days, self.now_ms)
         wi = write_intensity(written, prof.total_bytes, eligible)
-        costs = CostModel.build(written, prof.total_bytes, cfg)
         bar = required_benefit(baseline.benefit, n_changes, cfg, b_max)
 
-        parts = partition_candidates(scores, ws, prof, estimator, cfg, rows_per_file)
+        def cost_of(layout: Layout) -> CostModel:
+            return CostModel.build(written, prof.total_bytes, cfg, layout)
+
+        rejected: list[PartitionRejection] = []
+        parts = partition_candidates(scores, ws, prof, estimator, cfg, rows_per_file, rejected)
+        if cfg.include_partitioning and not parts and prof.total_bytes < 2 * cfg.effective_min_file_bytes:
+            notes.append(
+                f"table ({fmt_bytes(prof.total_bytes)}) is smaller than two "
+                f"{fmt_bytes(cfg.effective_min_file_bytes)} files: no partitioning"
+            )
+        sizing_of = {str(p.field): p.sizing for p in parts}
         sorts = sort_candidates(scores, cfg)
         layouts = generate_layouts(parts, sorts, cfg)
         ctx = HeuristicContext(
@@ -262,6 +323,11 @@ class Advisor:
                 anchor = next((c for c in cands if c.layout.key == anchor_key), None)
                 if anchor is not None:
                     to_verify.append(anchor)
+        if to_verify and cfg.verify_partition_anchor:
+            if not any(c.layout.kind == "partition" for c in to_verify):
+                anchor = next((c for c in cands if c.layout.kind == "partition"), None)
+                if anchor is not None:
+                    to_verify.append(anchor)
 
         # ---- Stage 5: shadow verification
         verified = bool(verify and sample is not None and sample.num_rows and to_verify)
@@ -272,7 +338,7 @@ class Advisor:
                     sample, c.layout, prof.types, rows_per_file, prof.bytes_per_row,
                     cfg.min_rows_per_shadow_file,
                 )
-                c.replay = replay(wl, files, colprojs, file_cost)
+                c.replay = replay(wl, files, colprojs, file_cost, scope)
                 c.verified = c.replay.benefit
                 c.simulation = info
                 if self.feedback is not None:
@@ -285,7 +351,7 @@ class Advisor:
             if not current.is_trivial:
                 files, _ = simulate_layout(sample, current, prof.types, rows_per_file,
                                            prof.bytes_per_row, cfg.min_rows_per_shadow_file)
-                stats["current_layout_simulated"] = replay(wl, files, colprojs, file_cost).benefit
+                stats["current_layout_simulated"] = replay(wl, files, colprojs, file_cost, scope).benefit
             if self.feedback is not None:
                 self.feedback.mark_verified(uuid)
                 self.feedback.save()
@@ -295,18 +361,27 @@ class Advisor:
             if cands:
                 notes.append("recommendation is based on heuristic estimates only (verify=False)")
 
-        best = _pick_best(pool, cfg)
+        # Write-intensity gate (Eq. 7), per kind: cheap layouts survive higher write rates.
+        allowed = [c for c in pool if wi <= cfg.effective_write_intensity_threshold(c.layout)]
+        gated = sorted({c.layout.kind for c in pool} - {c.layout.kind for c in allowed},
+                       key=LAYOUT_KINDS.index)
+        if gated and eligible:
+            notes.append(f"write intensity {wi:.3g} rules out {', '.join(gated)} layouts: "
+                         "maintaining them would cost more than they save")
+        best = _pick_best(allowed, cfg, baseline.benefit, lambda L: cost_of(L).incremental, bar)
+        partition_only = max((c for c in pool if c.layout.kind == "partition" and c.verified is not None),
+                             key=lambda c: c.score, default=None)
+        costs = cost_of(best.layout if best is not None else current)
 
         # ---- decision (Stage 6) with TCO gating
         action = KEEP
-        threshold = cfg.effective_write_intensity_threshold()
+        sort_gate = cfg.effective_write_intensity_threshold(Layout(current.partition, current.sort))
         if eligible == 0:
             notes.append("no scan filters on a column of this table; nothing to optimize")
-        elif wi > threshold:
-            notes.append(f"write intensity {wi:.3g} exceeds {threshold:.3g}: clustering would cost more than it saves")
-            if current.sort is not None:
+        elif best is None:
+            if current.sort is not None and wi > sort_gate:
                 action = REMOVE_CLUSTERING
-        elif best is not None and best.layout.key != current.key:
+        elif best.layout.key != current.key:
             delta = best.score - baseline.benefit
             if best.score < bar:
                 notes.append(
@@ -316,6 +391,8 @@ class Advisor:
                 notes.append("improvement does not pay for clustering new writes")
             else:
                 action = CHANGE
+        if action == KEEP and current.sort is not None and wi > sort_gate:
+            action = REMOVE_CLUSTERING
 
         layout = best.layout if (action == CHANGE and best) else (
             Layout(current.partition, None) if action == REMOVE_CLUSTERING else current
@@ -340,4 +417,8 @@ class Advisor:
             notes=notes,
             table_name=self.table_name,
             stats=stats,
+            partition_only=partition_only,
+            partition_sizing=(sizing_of.get(str(layout.partition[0]))
+                              if action == CHANGE and layout.partition else None),
+            rejected_partitions=rejected,
         )

@@ -36,11 +36,14 @@ class CostModel:
     incremental: float  # per-window cost of clustering newly written data
 
     @classmethod
-    def build(cls, bytes_written: float, table_bytes: float, config: AdvisorConfig) -> "CostModel":
+    def build(cls, bytes_written: float, table_bytes: float, config: AdvisorConfig,
+              layout=None) -> "CostModel":
+        """Costs of keeping ``layout`` (default: a z-ordered layout, the paper's case)."""
         written_frac = bytes_written / table_bytes if table_bytes > 0 else 0.0
+        factor = config.clustering_cost_factor if layout is None else config.cost_factor(layout)
         return cls(
-            full_rewrite=config.rewrite_multiplier * config.clustering_cost_factor,
-            incremental=config.clustering_cost_factor * written_frac,
+            full_rewrite=config.rewrite_multiplier * max(factor, 1.0),
+            incremental=factor * written_frac,
         )
 
     def net_incremental(self, delta: float) -> float:

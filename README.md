@@ -3,9 +3,16 @@
 Workload-driven **partitioning and clustering recommendations for Apache Iceberg tables**.
 You give it a table's Iceberg metadata and the SQL that runs against it. It returns:
 
-- a partition spec and a write ordering (linear sort or z-order);
+- a partition spec and a write ordering (linear sort or z-order), **partition first**: a
+  sort or z-order is added only when it earns its extra compaction cost;
+- partition specs sized so files stay healthy (128–512 MiB, a small tail of small files
+  tolerated);
 - the evidence behind the choice: predicted vs. current bytes skipped, and what it costs;
-- the DDL to apply it (Spark or Trino).
+- the DDL to apply it (Spark first, or Trino).
+
+Spark is the primary engine: the library ships a PySpark + Iceberg bench that writes tables
+with Spark's own Iceberg writer, runs the advisor's DDL and measures what Spark actually
+reads. DuckDB (pyiceberg's planner) and Trino are secondary engines.
 
 The method follows **AutoLiquid** (*"AutoLiquid: Autonomic Data Layout Optimization for the
 Databricks Lakehouse"*, PVLDB 19, 2026), adapted from Delta Liquid Clustering keys to Iceberg
@@ -54,8 +61,12 @@ available to any Iceberg table, offline, from metadata plus query logs.
 
 ```bash
 uv add auto-iceberg-partitioner            # or: pip install auto-iceberg-partitioner
+uv add 'auto-iceberg-partitioner[spark]'   # + PySpark engine (needs Java 17+)
 uv add 'auto-iceberg-partitioner[bench]'   # + DuckDB harness and synthetic warehouse generator
+uv add 'auto-iceberg-partitioner[trino]'   # + client for an existing Trino server
 ```
+
+The advisor itself needs only pyiceberg, pyarrow, numpy and sqlglot.
 
 ## Quick start
 
@@ -70,11 +81,15 @@ table = catalog.load_table("sales.store_sales")
 queries = [...]                      # SQL text, or (sql, weight) pairs, e.g. run counts in the window
 dims = [Dimension.from_iceberg(catalog.load_table("sales.date_dim"))]  # optional: join filters
 
-rec = Advisor(table, queries, dialect="trino", dimensions=dims).recommend()
+rec = Advisor(table, queries, dialect="spark", dimensions=dims).recommend()
 print(rec.explain())
-for stmt in rec.to_sql("spark"):     # or "trino"
+for stmt in rec.to_sql("spark", "prod.sales.store_sales"):     # or "trino"
     print(stmt)
 ```
+
+`dialect` is the dialect of the query log (sqlglot names: `spark`, `trino`, `duckdb`, ...).
+With `dialect="spark"` the advisor also models Spark's runtime filtering, which prunes joined
+fact tables by partition values only (see [Engines](#engines)).
 
 ```
 Table orders: 450 files, ...; current layout: partition by [-] sort by [-]
@@ -90,7 +105,14 @@ The useful knobs live in `AdvisorConfig`:
 - `sample_bytes` and `top_k_verify`;
 - `max_key_columns`;
 - `alpha` and `theta` (hysteresis);
-- `clustering_cost_factor` and `window_days`.
+- `partition_cost_factor`, `sort_cost_factor`, `clustering_cost_factor` (z-order) and
+  `layout_preference_margin` (partition first);
+- `min_file_bytes`, `max_file_bytes`, `min_healthy_bytes_share` and `max_small_file_share`
+  (file-size guardrails), and `window_days`;
+- `dynamic_filter_scope` (what join filters can prune; `auto` follows the dialect).
+
+`AdvisorConfig.scaled_to(file_bytes)` shrinks the file-size guardrails for small test tables:
+`file_bytes` plays the role of 512 MiB.
 
 Passing a `FeedbackStore` keeps state across runs. That state is the paper's correction term
 δ and the change count used for hysteresis.
@@ -138,8 +160,9 @@ flowchart LR
      streaming files;
    - every filtered column gets min/max statistics;
    - the workload is replayed against those shadow files.
-6. **Decision** (Eq. 1, 7). Net benefit after the clustering cost, a write-intensity gate,
-   and a benefit-gap check that decides whether existing data should be rewritten.
+6. **Decision** (Eq. 1, 7). Net benefit after each layout's own maintenance cost, a
+   per-kind write-intensity gate, a partition-first preference, and a benefit-gap check that
+   decides whether existing data should be rewritten.
 7. **Feedback** (Eq. 6). The gap between verified and heuristic benefit corrects later
    heuristic estimates for that layout.
 
@@ -193,17 +216,40 @@ $$
   change makes the next one harder. Defaults: $\alpha = 2$, $\theta = 1.1$.
 - $\theta'$ relaxes the relative margin when the current layout is far from the best known.
 
-**Cost** (Eq. 1). Let $W$ be the bytes written in the window. Clustering new data costs
-$c\,W/|T|$ scan-equivalents per window, with $c = 20$ as in the paper. Rewriting existing data
-costs $r\,c$, with $r = 2$ for a read plus a write. The recommendation is CHANGE only if the net
-incremental gain is positive:
+**Cost** (Eq. 1). Let $W$ be the bytes written in the window. Maintaining layout $L$ on new
+data costs $c_L\,W/|T|$ scan-equivalents per window. The paper uses one constant, $c = 20$, for
+clustering. Here $c_L$ depends on the kind of layout, because Iceberg maintains the kinds very
+differently:
+
+| kind | what maintenance does | $c_L$ (default) |
+|---|---|---:|
+| partition | writers route rows to partitions; compaction bin-packs within one | $c_p = 2$ |
+| linear sort | compaction sorts every rewritten file group | $c_s = 10$ |
+| z-order | compaction computes interleaved keys, then sorts | $c_z = 20$ |
+
+Costs add: `partition + sort` costs $c_p + c_s$. Rewriting existing data costs
+$r\,\max(c_L, 1)$, with $r = 2$ for a read plus a write. The recommendation is CHANGE only if
+the net incremental gain is positive:
 
 $$
-\Delta = B_{\text{new}} - B_{\text{cur}} - c\,\frac{W}{|T|} \;>\; 0
+\Delta_L = B(L) - B_{\text{cur}} - c_L\,\frac{W}{|T|} \;>\; 0
 $$
 
 Existing data is rewritten only if the benefit gap amortizes the rewrite:
-$\Delta \cdot \text{windows} > r\,c$.
+$\Delta_L \cdot \text{windows} > r\,c_L$.
+
+**Partition first.** Let $L^*$ be the verified layout with the largest net gain $\Delta$.
+Kinds are ranked by maintenance cost: none < partition < partition + sort < sort < z-order.
+The advisor picks the *cheapest-ranked* verified layout $L$ with
+
+$$
+\Delta_L > 0 \quad\text{and}\quad (1 + m)\,\Delta_L \;\ge\; \Delta_{L^*},
+$$
+
+where $m$ is `layout_preference_margin` (default 0.10). A sort or z-order must therefore beat
+partitioning alone by more than 10% of net gain. The best partition-only candidate is always
+verified, so this comparison is measured, not guessed. When the chosen layout adds a sort, the
+explanation shows a staged rollout: the partition spec alone, then with the sort.
 
 **Write intensity** (Eq. 7):
 
@@ -211,8 +257,34 @@ $$
 I = \frac{W/|T|}{N_{\text{scans}}}
 $$
 
-When $I > 1/c$, clustering costs more than the scans can recover. The advisor then keeps an
-unordered layout, or recommends dropping an existing sort order (REMOVE_CLUSTERING).
+Each kind has its own gate, $I > 1/c_L$. With the defaults, a write intensity between 0.1
+and 0.5 rules out sorts and z-order ($1/c_s = 0.1$) but still allows partitioning
+($1/c_p = 0.5$). Above every gate the advisor keeps the current layout, or recommends
+dropping an existing sort order (REMOVE_CLUSTERING).
+
+**File-size guardrails.** A partition spec is sized before it is proposed. Given per-partition
+bytes $b_p$ (estimated from the sample, or uniformly from distinct counts), Iceberg's
+compaction writes
+
+$$
+n_p = \Big\lfloor \frac{b_p}{t} \Big\rfloor + \mathbb{1}\Big[b_p \bmod t > 0.75\,t\Big]
+\quad(\text{at least } 1)
+$$
+
+files of balanced size $b_p / n_p$ in each partition. This is `SizeBasedFileRewriter`'s rule.
+The target $t$ is the table's `write.target-file-size-bytes`, clamped to
+$[\,128\,\text{MiB}/0.75,\; 512\,\text{MiB}\,]$ so balanced files land at or above the
+minimum. A spec is accepted only if
+
+- at least 85% of bytes land in files of at least 128 MiB (`min_healthy_bytes_share`), and
+- at most 50% of files are smaller than that (`max_small_file_share`).
+
+That tolerates a tail of small partitions, such as the current day, but not a spec that
+shreds the table. Rejected grains fall back: temporal transforms coarsen (`hour` → `day` →
+`month` → `year`), identity on a high-cardinality column becomes `bucket` or `truncate`, and
+bucket counts shrink until files are healthy. A table smaller than two minimum-size files is
+not partitioned at all. Each rejection is listed in `rec.rejected_partitions` and in the
+explanation.
 
 **Sampling bias correction (an addition to the paper).** A shadow file holds $m$ sampled rows
 standing for $n = m/\text{fraction}$ real rows. Extremes of $m$ draws are less extreme than
@@ -240,6 +312,11 @@ between predicted and observed per-scan bytes fractions across all (scan, layout
 observed values come from pyiceberg's planner on the physically written layout.
 
 ## Outcomes
+
+> **Note.** The table and charts below were produced before the partition-first policy and
+> the file-size guardrails, with the paper's single clustering cost. `experiments/report.py`
+> now uses the scaled guardrails; re-run it (`uv run experiments/report.py --sf 1`) to
+> refresh these numbers. Expect more partition-only and partition + sort recommendations.
 
 The numbers below come from `experiments/report.py`
 ([full report](experiments/results/report.md)). That script builds each scenario and runs the
@@ -341,6 +418,55 @@ This is the paper's central argument, and it holds here too: a cheap estimator i
   only when the measured gain pays for the rewrite. Re-running on an already-optimized table
   returns KEEP (tested).
 
+## Engines
+
+The advisor is engine-neutral: it reads Iceberg metadata and SQL text. Engines
+(`auto_iceberg_partitioner.engines`) check it end to end. Each one writes a table in a
+layout with its own writer, runs the advisor's DDL, and reports what it actually read.
+
+| engine | role | writer | pruning measured from | join filters prune by |
+|---|---|---|---|---|
+| `SparkEngine` | **primary** | Spark's Iceberg writer, `rewrite_data_files` | files in each Iceberg scan after Spark's runtime filters | partition values only |
+| `DuckDBEngine` | secondary | pyiceberg | pyiceberg's planner | partition values and file min/max |
+| `TrinoEngine` | secondary, client only | Trino | physical input bytes | partition values and file min/max |
+
+```python
+from auto_iceberg_partitioner import Advisor, AdvisorConfig
+from auto_iceberg_partitioner.engines import SparkEngine
+
+with SparkEngine("/tmp/warehouse") as spark:            # local[2], Hadoop catalog
+    t = spark.write_table("sales", arrow_table, target_file_bytes=256 * 2**20)
+    rec = Advisor(t, queries, table_name="sales", dialect="spark").recommend()
+    spark.execute(rec.to_sql("spark", spark.qualified("sales")))
+    spark.compact("sales", rec.layout)                  # rewrite existing files
+    print(spark.scan_metrics("SELECT ... FROM sales WHERE ...", "sales"))
+```
+
+**What Spark taught the model.** On a Spark-written table, Spark's Iceberg scans read exactly
+the files pyiceberg's planner keeps, for every query with static filters. Joins are
+different. Spark's dynamic partition pruning only reaches Iceberg as a runtime filter on
+**partition** columns, and Iceberg evaluates that filter against each file's partition tuple,
+not its column statistics. Iceberg's own `resultDataFiles` metric is fixed at planning time
+and misses this, so the engine counts the files left after runtime filtering. Measured on the
+retail warehouse (200k sales rows, about 300 files):
+
+- `partition by sold_date_sk`: the date join read 6 of 356 files, the same as the planner.
+- `sort by item_sk` or `zorder(sold_date_sk, item_sk)` without a partition on the join key:
+  Spark read **every** file, where file statistics alone would allow reading 27–59.
+
+So with `dialect="spark"` (`dynamic_filter_scope="partition"`), a join-derived filter prunes
+only files partitioned on that key. On the star-join workload the advisor then recommends
+`partition by [sold_date_sk]`, predicting 44.3% skipped. With statistics-based pruning
+(Trino, DuckDB/pyiceberg) it recommends `partition by [sold_date_sk] sort by [item_sk]` at
+66.8%, but on Spark that sort would buy nothing for those joins. `tests/test_spark.py` checks
+both the replay against Spark's measurements and the DDL round trip. `experiments/spark_engine.py`
+produces the full table.
+
+Spark needs Java 17+ and `pyspark<4.2`. Iceberg publishes Spark runtimes up to 4.1, and the
+runtime jar is fetched from Maven Central on first use (`AIP_SPARK_PACKAGES` overrides it).
+The Trino engine targets an existing server (`AIP_TRINO_URI`); it has not been run against
+one here.
+
 ## Testing: confirm or deny against ground truth
 
 The test suite (`pytest`, about 3 minutes) uses DuckDB for data generation, exact counts and
@@ -353,6 +479,8 @@ join execution, and pyiceberg as the independent pruning oracle.
 | Verification | Shadow predictions vs. physically written layouts: R² ≥ 0.97–0.99 on TPC-H at 10–100% samples, ≥ 0.95 on the warehouse at 25%, with per-layout mean error ≤ 2–3 points. |
 | Ingestion | Backfill gives about 0% time pruning. Batch gives over 90%. Streaming gives over 85% but less than batch. Small files are detected. The compacted streaming recommendation is predicted to within 3 points, and its files land near the target size. The write-intensity gate holds on a live streaming table. |
 | Joins | Templates yield dynamic filters on the right keys, and none without dimension data. Reading only the pruned files gives exactly the full join result. The dimension-aware advisor beats the dimension-blind one on measured bytes. |
+| Spark | Spark-written tables: scan files equal the planner's for static filters; joins prune by partition only, as replay with `scope="partition"` predicts; advisor DDL runs on Spark and the measured bytes skipped match the prediction; distribution mode and compaction. |
+| Policy | Partition-first selection; per-kind cost and write gates; Iceberg's file-count rule; over-fine grains rejected; small tables not partitioned; staged rollout. |
 | Advisor | Matches or beats the expert key on lineitem; recovers `o_orderdate`; no thrash after apply; cost gating; REMOVE_CLUSTERING on write-heavy tables; heuristic-only mode; `StaticTable`; feedback; DDL. |
 
 The ground-truth tests have caught real bugs:
@@ -369,7 +497,9 @@ The ground-truth tests have caught real bugs:
 The project is managed with [uv](https://docs.astral.sh/uv/); `uv.lock` pins every dependency.
 
 ```bash
-uv sync                                         # creates .venv with the library + dev group (tests, report)
+uv sync                                         # creates .venv with the library + dev group (tests, spark, report)
+uv run pytest -m 'not spark'                    # skip the PySpark tests (they need Java)
+uv run experiments/spark_engine.py              # Spark join/DDL results -> experiments/results/spark.md
 uv run pytest                                   # ~3 min at SF0.1; AIP_TPCH_SF=0.01 uv run pytest for faster runs
 uv run experiments/report.py --sf 1             # re-runs all scenarios, writes docs/img/*.png and results/report.md
 uv run experiments/report.py --charts-only      # re-render charts from results/report.json
@@ -394,5 +524,7 @@ If DuckDB cannot download its `tpch` extension itself, for example behind an HTT
   own z-order function, so those particular accuracy checks are partly circular.
 - **Cost constants come from the paper.** Clustering ≈ 20× a read and the rewrite factor 2
   are not measured on Iceberg engines. Tune `clustering_cost_factor` for your engine.
-- **Dynamic filters assume the engine applies them.** Spark's DPP, Trino's dynamic filtering
-  and similar engines do; others may not.
+- **Dynamic filters depend on the engine.** Spark prunes them by partition values only
+  (modeled); Trino also uses file statistics. Engines that apply no runtime filters get
+  no join benefit at all: set `dynamic_filter_scope="partition"` and leave join keys
+  unpartitioned, or omit the dimension data.

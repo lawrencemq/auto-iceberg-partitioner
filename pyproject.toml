@@ -37,6 +37,15 @@ bench = [
     "pyiceberg-core>=0.4",
 ]
 
+# PySpark + Iceberg engine (the primary engine); needs Java 17+.
+spark = [
+    "pyspark>=3.4,<4.2",  # Iceberg publishes Spark runtimes up to 4.1
+]
+# Client for an existing Trino server with an Iceberg catalog.
+trino = [
+    "trino>=0.330",
+]
+
 # Development tooling (uv: `uv sync` installs the default "dev" group).
 [dependency-groups]
 test = [
@@ -48,8 +57,13 @@ report = [
     "auto-iceberg-partitioner[bench]",
     "matplotlib>=3.8",
 ]
+# tests/test_spark.py (skipped without pyspark or Java).
+spark = [
+    "auto-iceberg-partitioner[bench,spark]",
+]
 dev = [
     { include-group = "test" },
+    { include-group = "spark" },
     { include-group = "report" },
 ]
 
@@ -63,4 +77,8 @@ packages = ["src/auto_iceberg_partitioner"]
 testpaths = ["tests"]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
-markers = ["slow: larger-scale DuckDB experiments"]
+markers = [
+    "slow: larger-scale DuckDB experiments",
+    "spark: PySpark + Iceberg end-to-end tests (need Java 17+; fetch the Iceberg runtime jar)",
+    "trino: tests against a Trino server (AIP_TRINO_URI)",
+]

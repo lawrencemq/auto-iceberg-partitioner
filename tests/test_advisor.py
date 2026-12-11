@@ -66,7 +66,9 @@ def test_no_thrash_once_applied(lineitem_rec, materialize, daily_sql):
     applied = materialize(lineitem_rec.layout)
     again = Advisor(applied, daily_sql, table_name="lineitem", dialect="duckdb", now_ms=STATIC).recommend()
     assert again.action == KEEP, again.explain()
-    assert again.baseline_benefit == pytest.approx(lineitem_rec.best.score, rel=0.05)
+    # Bytes skipped, not "scans saved": the rewrite changes each column's compressed share of
+    # the table (sorted columns compress better), which reweights ColProj.
+    assert again.baseline.bytes_skipped == pytest.approx(lineitem_rec.best.replay.bytes_skipped, abs=0.02)
 
 
 def test_clustering_cost_gates_small_workloads(lineitem, tpch_sql):
