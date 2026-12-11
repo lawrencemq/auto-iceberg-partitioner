@@ -16,14 +16,14 @@
    "table": "lineitem",
    "expert": "l_shipdate",
    "action": "change",
-   "layout": "partition by [l_shipmode] sort by [zorder(l_shipdate, l_receiptdate)]",
+   "layout": "partition by [month(l_shipdate)] sort by [l_shipmode, l_receiptdate]",
    "current": 0.0,
    "expert_skipped": 0.29038410944672505,
-   "recommended": 0.3325383019839876,
-   "predicted": 0.3328211233198009,
+   "recommended": 0.33083776196076276,
+   "predicted": 0.3307826643217857,
    "files_before": 446,
-   "files_after": 443,
-   "advise_seconds": 4.210170030593872,
+   "files_after": 477,
+   "advise_seconds": 4.8450093269348145,
    "notes": [],
    "candidates": [
     {
@@ -74,6 +74,13 @@
      "verified": 214.5668027627909,
      "predicted": 0.29136764212819793,
      "actual": 0.29038410944672505
+    },
+    {
+     "layout": "partition by [month(l_shipdate)] sort by [-]",
+     "heuristic": 217.4011287052813,
+     "verified": 209.2742124945958,
+     "predicted": 0.2890205694429765,
+     "actual": 0.28884580993115305
     }
    ]
   },
@@ -82,14 +89,14 @@
    "table": "orders",
    "expert": "o_orderdate",
    "action": "change",
-   "layout": "partition by [-] sort by [o_orderdate]",
+   "layout": "partition by [month(o_orderdate)] sort by [-]",
    "current": 0.0,
    "expert_skipped": 0.3695475203752651,
-   "recommended": 0.3695475203752651,
-   "predicted": 0.36996108280089157,
+   "recommended": 0.3662242715026212,
+   "predicted": 0.3663970769950148,
    "files_before": 450,
-   "files_after": 452,
-   "advise_seconds": 0.5062921047210693,
+   "files_after": 475,
+   "advise_seconds": 0.6478540897369385,
    "notes": [],
    "candidates": [
     {
@@ -140,6 +147,13 @@
      "verified": 123.45046081142497,
      "predicted": 0.36996108280089157,
      "actual": 0.3695475203752651
+    },
+    {
+     "layout": "partition by [month(o_orderdate)] sort by [-]",
+     "heuristic": 141.05034960203795,
+     "verified": 120.61176432596471,
+     "predicted": 0.3663970769950148,
+     "actual": 0.3662242715026212
     }
    ]
   },
@@ -148,14 +162,14 @@
    "table": "sales",
    "expert": "event_ts",
    "action": "change",
-   "layout": "partition by [-] sort by [event_ts]",
+   "layout": "partition by [day(event_ts)] sort by [-]",
    "current": 0.0007781230645703491,
    "expert_skipped": 0.8996941815142192,
-   "recommended": 0.8996941815142192,
-   "predicted": 0.9008382830626449,
+   "recommended": 0.9008368584540504,
+   "predicted": 0.9008069280742458,
    "files_before": 215,
-   "files_after": 216,
-   "advise_seconds": 8.014169931411743,
+   "files_after": 240,
+   "advise_seconds": 9.851716995239258,
    "notes": [],
    "candidates": [
     {
@@ -206,6 +220,13 @@
      "verified": 149.71639145840754,
      "predicted": 0.9008382830626449,
      "actual": 0.8996941815142192
+    },
+    {
+     "layout": "partition by [day(event_ts)] sort by [-]",
+     "heuristic": 147.55317701121243,
+     "verified": 149.40978117078,
+     "predicted": 0.9008069280742458,
+     "actual": 0.9008368584540504
     }
    ]
   },
@@ -221,10 +242,10 @@
    "predicted": 0.9007004597890106,
    "files_before": 240,
    "files_after": 240,
-   "advise_seconds": 7.342107772827148,
+   "advise_seconds": 8.131404876708984,
    "notes": [
     "no candidate cleared the heuristic bar; running the one-time verification",
-    "best candidate (152.73) does not clear the required benefit (166.42)"
+    "best candidate (152.40) does not clear the required benefit (166.42)"
    ],
    "candidates": [
     {
@@ -275,6 +296,13 @@
      "verified": 152.72805184055343,
      "predicted": 0.9008382830626449,
      "actual": 0.8996941815142192
+    },
+    {
+     "layout": "partition by [day(event_ts)] sort by [-]",
+     "heuristic": 151.27516832850608,
+     "verified": 152.40345498851326,
+     "predicted": 0.900677559164733,
+     "actual": 0.9008368584540504
     }
    ]
   },
@@ -283,14 +311,14 @@
    "table": "sales",
    "expert": "event_ts",
    "action": "change",
-   "layout": "partition by [-] sort by [event_ts]",
+   "layout": "partition by [day(event_ts)] sort by [-]",
    "current": 0.864619955807689,
    "expert_skipped": 0.8996941815142192,
-   "recommended": 0.8996941815142192,
-   "predicted": 0.8997099767981437,
+   "recommended": 0.9008368584540504,
+   "predicted": 0.9013449187935034,
    "files_before": 2160,
-   "files_after": 216,
-   "advise_seconds": 12.018537759780884,
+   "files_after": 240,
+   "advise_seconds": 12.795388221740723,
    "notes": [
     "small files: typical file holds 465 rows vs 5,000 at the target size; candidates are simulated as compacted"
    ],
@@ -343,6 +371,13 @@
      "verified": 129.04755370664694,
      "predicted": 0.8997099767981437,
      "actual": 0.8996941815142192
+    },
+    {
+     "layout": "partition by [day(event_ts)] sort by [-]",
+     "heuristic": 126.86848857578028,
+     "verified": 128.95283193156496,
+     "predicted": 0.9013449187935034,
+     "actual": 0.9008368584540504
     }
    ]
   },
@@ -358,7 +393,7 @@
    "predicted": 0.0,
    "files_before": 215,
    "files_after": 215,
-   "advise_seconds": 0.023617982864379883,
+   "advise_seconds": 0.03307461738586426,
    "notes": [
     "no scan filters on a column of this table; nothing to optimize"
    ],
@@ -376,7 +411,7 @@
    "predicted": 0.7987634375000001,
    "files_before": 215,
    "files_after": 240,
-   "advise_seconds": 2.705812454223633,
+   "advise_seconds": 3.4052205085754395,
    "notes": [],
    "candidates": [
     {
@@ -401,25 +436,25 @@
      "actual": 0.7986668676108425
     },
     {
-     "layout": "partition by [bucket(128, item_sk)] sort by [sold_date_sk]",
+     "layout": "partition by [bucket(512, item_sk)] sort by [sold_date_sk]",
      "heuristic": 2.9578408612946157,
-     "verified": 0.5451302001768736,
-     "predicted": 0.43891703125,
-     "actual": 0.43720714373305103
+     "verified": -0.7922217889342543,
+     "predicted": 0.37688734375,
+     "actual": 0.3773098620864791
     },
     {
-     "layout": "partition by [bucket(128, item_sk)] sort by [sold_date_sk, item_sk]",
+     "layout": "partition by [bucket(512, item_sk)] sort by [sold_date_sk, item_sk]",
      "heuristic": 2.9578408612946157,
-     "verified": 0.5451302001768736,
-     "predicted": 0.43891703125,
-     "actual": 0.437210459640892
+     "verified": -0.7922217889342543,
+     "predicted": 0.37688734375,
+     "actual": 0.3772948619952783
     },
     {
-     "layout": "partition by [bucket(128, item_sk)] sort by [sold_date_sk, customer_sk]",
+     "layout": "partition by [bucket(512, item_sk)] sort by [sold_date_sk, customer_sk]",
      "heuristic": 2.9578408612946157,
-     "verified": 0.5451302001768736,
-     "predicted": 0.43891703125,
-     "actual": 0.43718968349919957
+     "verified": -0.7922217889342543,
+     "predicted": 0.37688734375,
+     "actual": 0.3772994055314664
     },
     {
      "layout": "partition by [-] sort by [sold_date_sk]",
@@ -427,6 +462,13 @@
      "verified": 1.2722340478263865,
      "predicted": 0.43870187499999996,
      "actual": 0.43903766221972446
+    },
+    {
+     "layout": "partition by [sold_date_sk] sort by [-]",
+     "heuristic": 2.010153414861331,
+     "verified": 1.2125326148613316,
+     "predicted": 0.4425853125,
+     "actual": 0.442593118068787
     }
    ]
   }
@@ -434,86 +476,86 @@
  "sweep": [
   {
    "fraction": 0.01,
-   "r2": 0.9996820902520874,
-   "r2_min": 0.9996820902520874,
+   "r2": 0.999703082457367,
+   "r2_min": 0.999703082457367,
    "sf": 1.0
   },
   {
    "fraction": 0.02,
-   "r2": 0.999819411441722,
-   "r2_min": 0.9998064896547513,
+   "r2": 0.9998335988586978,
+   "r2_min": 0.9998238106119921,
    "sf": 1.0
   },
   {
    "fraction": 0.05,
-   "r2": 0.9999046395443244,
-   "r2_min": 0.9998950379765836,
+   "r2": 0.9999180502004744,
+   "r2_min": 0.99990964863387,
    "sf": 1.0
   },
   {
    "fraction": 0.1,
-   "r2": 0.9999038248161639,
-   "r2_min": 0.9998979736103157,
+   "r2": 0.9999182185810329,
+   "r2_min": 0.9999144339900868,
    "sf": 1.0
   },
   {
    "fraction": 0.25,
-   "r2": 0.9999150891344599,
-   "r2_min": 0.9999091981990319,
+   "r2": 0.9999288173217646,
+   "r2_min": 0.999924242828225,
    "sf": 1.0
   },
   {
    "fraction": 0.5,
-   "r2": 0.9999192211360294,
-   "r2_min": 0.9999102846715154,
+   "r2": 0.9999326140495644,
+   "r2_min": 0.9999247661132027,
    "sf": 1.0
   },
   {
    "fraction": 1.0,
-   "r2": 0.9999172924497639,
-   "r2_min": 0.9999172924497639,
+   "r2": 0.99993103868138,
+   "r2_min": 0.99993103868138,
    "sf": 1.0
   },
   {
    "fraction": 0.01,
-   "r2": 0.9158218649091289,
-   "r2_min": 0.9158218649091288,
+   "r2": 0.9643632289195848,
+   "r2_min": 0.9643632289195849,
    "sf": 0.1
   },
   {
    "fraction": 0.02,
-   "r2": 0.9854854451664807,
-   "r2_min": 0.984220149657804,
+   "r2": 0.991040859177426,
+   "r2_min": 0.9901313421042746,
    "sf": 0.1
   },
   {
    "fraction": 0.05,
-   "r2": 0.9994250533254391,
-   "r2_min": 0.9992825099354169,
+   "r2": 0.9991686334710446,
+   "r2_min": 0.9988190934714796,
    "sf": 0.1
   },
   {
    "fraction": 0.1,
-   "r2": 0.9996679513852843,
-   "r2_min": 0.999506340841669,
+   "r2": 0.9995026287345604,
+   "r2_min": 0.9991535688382311,
    "sf": 0.1
   },
   {
    "fraction": 0.25,
-   "r2": 0.9998750120187742,
-   "r2_min": 0.9998465614934864,
+   "r2": 0.9995736673991854,
+   "r2_min": 0.9995564352849926,
    "sf": 0.1
   },
   {
    "fraction": 0.5,
-   "r2": 0.9999129014510034,
-   "r2_min": 0.9998856913470626,
+   "r2": 0.9998663125680128,
+   "r2_min": 0.9998511090972363,
    "sf": 0.1
   },
   {
    "fraction": 1.0,
-   "r2": 0.9999305948671814,
-   "r2_min": 0.9999305948671814,
+   "r2": 0.9998787785017748,
+   "r2_min": 0.9998787785017748,
    "sf": 0.1
   }
  ],
@@ -4195,6 +4237,531 @@
   },
   {
    "source": "TPC-H",
+   "predicted": 0.9932544840135171,
+   "observed": 0.9931782944553929
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.9932544840135171,
+   "observed": 0.9931782944553929
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.9983660261409157,
+   "observed": 0.9982218217417737
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.8592722934287791,
+   "observed": 0.8604593417246056
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5470591469876628,
+   "observed": 0.5455529111194382
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5838075623362861,
+   "observed": 0.5829775189310153
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5086717588797132,
+   "observed": 0.506866917362352
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.558583944865463,
+   "observed": 0.5572374377296607
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.47072560703311944,
+   "observed": 0.46854537646252553
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.15232698806262623,
+   "observed": 0.15182453336631888
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16587700705844716,
+   "observed": 0.1645533748664222
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.1642217045583305,
+   "observed": 0.16513197851746728
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16404657641985432,
+   "observed": 0.16529206528654394
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16340888337898996,
+   "observed": 0.16518159162430454
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.30347573533822564,
+   "observed": 0.3042970096241852
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.31522864969706665,
+   "observed": 0.3171227056047311
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.31532612825178463,
+   "observed": 0.31696980194841645
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.3159968140342458,
+   "observed": 0.31686367472240834
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.31701758946365133,
+   "observed": 0.31582912364180205
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5036955203188632,
+   "observed": 0.5057567790391608
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5036955203188632,
+   "observed": 0.5057567790391608
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5036955203188632,
+   "observed": 0.5057567790391608
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5036955203188632,
+   "observed": 0.5057567790391608
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5036955203188632,
+   "observed": 0.5057567790391608
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16554841268254317,
+   "observed": 0.16472066564458895
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.17247872134797015,
+   "observed": 0.1774299951983895
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.17463124779215247,
+   "observed": 0.1761314451334701
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.1642217045583305,
+   "observed": 0.16513197851746728
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.17549855698413025,
+   "observed": 0.17728860541882221
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.012805182859770852,
+   "observed": 0.012619093985263105
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.12549089200375918,
+   "observed": 0.12611109498320905
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.11306079329214239,
+   "observed": 0.11366918618743732
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.0,
+   "observed": 0.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.10075783327667914,
+   "observed": 0.10085745940218291
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.03720464831070498,
+   "observed": 0.03757290382756003
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.04969423393520093,
+   "observed": 0.05049631103799788
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.038048629301553664,
+   "observed": 0.0381407667659951
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05135436870555145,
+   "observed": 0.05090800526886284
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05008064892390342,
+   "observed": 0.050073980576163066
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.15232698806262623,
+   "observed": 0.15182453336631888
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16648503995787592,
+   "observed": 0.16486110986531266
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.1642217045583305,
+   "observed": 0.16513197851746728
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16648503995787592,
+   "observed": 0.16486110986531266
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16404657641985432,
+   "observed": 0.16529206528654394
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
    "predicted": 0.4909978984873376,
    "observed": 0.49206816012475785
   },
@@ -6294,6 +6861,306 @@
    "observed": 1.0
   },
   {
+   "source": "TPC-H",
+   "predicted": 0.4909978984873376,
+   "observed": 0.4920314848994397
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.45348203046659985,
+   "observed": 0.4542337106001804
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.47833281773377995,
+   "observed": 0.47910763502621656
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5681271468498644,
+   "observed": 0.5686383044453664
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.037975907277421,
+   "observed": 0.03814701928215594
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05004160355016961,
+   "observed": 0.04976532697238207
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05171241279255829,
+   "observed": 0.05102327549973438
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.04921619978238142,
+   "observed": 0.0497489003167448
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05062698683621002,
+   "observed": 0.05047742646204873
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.15099688506752573,
+   "observed": 0.15168651560835822
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16476739348424393,
+   "observed": 0.16411845856548715
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16488607027799704,
+   "observed": 0.16551775965493548
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16416800900343495,
+   "observed": 0.16374421649792512
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.16531210663309934,
+   "observed": 0.1653422444104634
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.3047620063578758,
+   "observed": 0.3048807918790741
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.31660168334364525,
+   "observed": 0.31744807619460574
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.3149502090845085,
+   "observed": 0.31654169380801184
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.31775978216807826,
+   "observed": 0.31747535475922073
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.30456865652535675,
+   "observed": 0.3043001453124177
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.038714636982355825,
+   "observed": 0.03801094388237816
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05083433786349768,
+   "observed": 0.05052450430483524
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05058098291054169,
+   "observed": 0.050581878565829165
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.050853672846749576,
+   "observed": 0.05111977218212527
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.05062698683621002,
+   "observed": 0.05047742646204873
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 0.5292131595229459,
+   "observed": 0.530266807375124
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "TPC-H",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
    "source": "Retail warehouse",
    "predicted": 0.016475999999999994,
    "observed": 0.016445939996134647
@@ -7852,6 +8719,231 @@
    "source": "Retail warehouse",
    "predicted": 0.338422,
    "observed": 0.34060793064572503
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016475999999999994,
+   "observed": 0.016447804717314593
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016431999999999995,
+   "observed": 0.016397229010813846
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016588999999999996,
+   "observed": 0.0165515357820126
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11631399999999997,
+   "observed": 0.11630069008771197
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11673599999999995,
+   "observed": 0.11683727580714895
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11665199999999998,
+   "observed": 0.11679620121217833
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.13371599999999995,
+   "observed": 0.13373988038518414
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016579999999999998,
+   "observed": 0.016553334271575668
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016745999999999997,
+   "observed": 0.016886563504457556
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016835999999999993,
+   "observed": 0.01677985312371568
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.7763879999999996,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.7763879999999996,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.25045899999999993,
+   "observed": 0.25029099651963205
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.3008019999999999,
+   "observed": 0.3006740103052725
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.3343609999999999,
+   "observed": 0.33415118586497655
   },
   {
    "source": "Retail warehouse",
@@ -9445,6 +10537,231 @@
   },
   {
    "source": "Retail warehouse",
+   "predicted": 0.016475999999999994,
+   "observed": 0.016447804717314593
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016432,
+   "observed": 0.016397229010813846
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016588999999999996,
+   "observed": 0.0165515357820126
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11631399999999996,
+   "observed": 0.11630069008771197
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11673599999999996,
+   "observed": 0.11683727580714895
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11665199999999995,
+   "observed": 0.11679620121217833
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.13371599999999995,
+   "observed": 0.13373988038518414
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016579999999999994,
+   "observed": 0.016553334271575668
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016745999999999994,
+   "observed": 0.016886563504457556
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016835999999999997,
+   "observed": 0.01677985312371568
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.8042669999999998,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.8042669999999998,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.250459,
+   "observed": 0.25029099651963205
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.300802,
+   "observed": 0.3006740103052725
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.334361,
+   "observed": 0.33415118586497655
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
    "predicted": 0.016476,
    "observed": 0.016445939996134647
   },
@@ -11020,6 +12337,231 @@
   },
   {
    "source": "Retail warehouse",
+   "predicted": 0.015000000000000001,
+   "observed": 0.016447804717314593
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.015000000000000001,
+   "observed": 0.016397229010813846
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016589000000000003,
+   "observed": 0.0165515357820126
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11631400000000001,
+   "observed": 0.11630069008771197
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11673600000000002,
+   "observed": 0.11683727580714895
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.11665200000000002,
+   "observed": 0.11679620121217833
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016869000000000002,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016869000000000002,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.133716,
+   "observed": 0.13373988038518414
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.01658,
+   "observed": 0.016553334271575668
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016746,
+   "observed": 0.016886563504457556
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016836000000000004,
+   "observed": 0.01677985312371568
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.8349310000000001,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.8349310000000001,
+   "observed": 0.7756287805635816
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.25045900000000004,
+   "observed": 0.25029099651963205
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.30080200000000007,
+   "observed": 0.3006740103052725
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.334361,
+   "observed": 0.33415118586497655
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
    "predicted": 0.016868999999999995,
    "observed": 0.01682401493074307
   },
@@ -11155,33 +12697,33 @@
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.3022400245906735
+   "predicted": 0.920797,
+   "observed": 0.923203511050485
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.3022400245906735
+   "predicted": 0.920797,
+   "observed": 0.923203511050485
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.8043219999999999,
-   "observed": 0.8058989355868627
+   "predicted": 1.0,
+   "observed": 1.0
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.637236,
-   "observed": 0.6364382479687622
+   "predicted": 0.266784,
+   "observed": 0.26425686525641034
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.5601389999999999,
-   "observed": 0.5593937450370003
+   "predicted": 0.23493999999999998,
+   "observed": 0.23246470332213606
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.596252,
-   "observed": 0.5956633023345012
+   "predicted": 0.24460300000000001,
+   "observed": 0.24208829196701745
   },
   {
    "source": "Retail warehouse",
@@ -11200,33 +12742,33 @@
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.30239901135215874
+   "predicted": 0.920797,
+   "observed": 0.923447105897105
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.30239901135215874
+   "predicted": 0.920797,
+   "observed": 0.923447105897105
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.8043219999999999,
-   "observed": 0.8060086162627105
+   "predicted": 1.0,
+   "observed": 1.0
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.637236,
-   "observed": 0.6362542904351799
+   "predicted": 0.266784,
+   "observed": 0.2640795262685459
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.5601389999999999,
-   "observed": 0.5592773750429221
+   "predicted": 0.23493999999999998,
+   "observed": 0.23233039315182324
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.596252,
-   "observed": 0.5955147538531612
+   "predicted": 0.24460300000000001,
+   "observed": 0.2420087520156401
   },
   {
    "source": "Retail warehouse",
@@ -11245,33 +12787,33 @@
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.3024096995138295
+   "predicted": 0.920797,
+   "observed": 0.9232428806666896
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.296491,
-   "observed": 0.3024096995138295
+   "predicted": 0.920797,
+   "observed": 0.9232428806666896
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.8043219999999999,
-   "observed": 0.8060376285790354
+   "predicted": 1.0,
+   "observed": 1.0
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.637236,
-   "observed": 0.6362922445255106
+   "predicted": 0.266784,
+   "observed": 0.2642399389127861
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.5601389999999999,
-   "observed": 0.5593124746352106
+   "predicted": 0.23493999999999998,
+   "observed": 0.2324509732172879
   },
   {
    "source": "Retail warehouse",
-   "predicted": 0.596252,
-   "observed": 0.5955242788377071
+   "predicted": 0.24460300000000001,
+   "observed": 0.24210713113516177
   },
   {
    "source": "Retail warehouse",
@@ -11302,6 +12844,51 @@
    "source": "Retail warehouse",
    "predicted": 0.158406,
    "observed": 0.15620544418634036
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 1.0,
+   "observed": 1.0
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.016868999999999995,
+   "observed": 0.016832081987289547
+  },
+  {
+   "source": "Retail warehouse",
+   "predicted": 0.13371599999999995,
+   "observed": 0.13373988038518414
   },
   {
    "source": "Retail warehouse",
