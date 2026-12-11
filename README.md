@@ -451,25 +451,38 @@ with SparkEngine("/tmp/warehouse") as spark:            # local[2], Hadoop catal
     print(spark.scan_metrics("SELECT ... FROM sales WHERE ...", "sales"))
 ```
 
-**What Spark taught the model.** On a Spark-written table, Spark's Iceberg scans read exactly
-the files pyiceberg's planner keeps, for every query with static filters. Joins are
-different. Spark's dynamic partition pruning only reaches Iceberg as a runtime filter on
-**partition** columns, and Iceberg evaluates that filter against each file's partition tuple,
-not its column statistics. Iceberg's own `resultDataFiles` metric is fixed at planning time
-and misses this, so the engine counts the files left after runtime filtering. Measured on the
-retail warehouse (200k sales rows, about 300 files):
+**What Spark taught the model.** Results from `experiments/spark_engine.py`
+([full results](experiments/results/spark.md)), on 500k retail sales rows written by Spark:
 
-- `partition by sold_date_sk`: the date join read 6 of 356 files, the same as the planner.
-- `sort by item_sk` or `zorder(sold_date_sk, item_sk)` without a partition on the join key:
-  Spark read **every** file, where file statistics alone would allow reading 27–59.
+- **Static filters.** Spark read exactly the files pyiceberg's planner kept, for 42 of 42
+  queries.
+- **Joins prune by partition only.** Spark's dynamic partition pruning reaches Iceberg as a
+  runtime filter on **partition** columns. Iceberg evaluates that filter against each file's
+  partition tuple, not its column statistics. Iceberg's `resultDataFiles` metric is fixed at
+  planning time and misses this, so the engine counts the files left after runtime
+  filtering.
 
-So with `dialect="spark"` (`dynamic_filter_scope="partition"`), a join-derived filter prunes
-only files partitioned on that key. On the star-join workload the advisor then recommends
-`partition by [sold_date_sk]`, predicting 44.3% skipped. With statistics-based pruning
-(Trino, DuckDB/pyiceberg) it recommends `partition by [sold_date_sk] sort by [item_sk]` at
-66.8%, but on Spark that sort would buy nothing for those joins. `tests/test_spark.py` checks
-both the replay against Spark's measurements and the DDL round trip. `experiments/spark_engine.py`
-produces the full table.
+Fact-table bytes skipped on the star-join queries:
+
+| layout | Spark measured | replay, `scope="partition"` | replay, `scope="stats"` |
+|---|---:|---:|---:|
+| none | 0.0% | 0.0% | 0.0% |
+| `partition by [sold_date_sk]` | 44.3% | 44.3% | 44.3% |
+| `partition by [sold_date_sk] sort by [item_sk]` | 44.3% | 44.3% | 66.2% |
+| `sort by [sold_date_sk]` | 0.0% | 0.0% | 44.3% |
+| `sort by [zorder(sold_date_sk, item_sk)]` | 0.0% | 0.0% | 65.3% |
+
+Replay with `scope="partition"` matches Spark on every layout. With `scope="stats"`, which is
+right for Trino and pyiceberg, it would credit sorts with join pruning that Spark never
+delivers. With `dialect="spark"` the advisor uses the partition scope (`"auto"`), so on Spark:
+
+| workload | recommendation | predicted | Spark measured |
+|---|---|---:|---:|
+| star joins | `partition by [sold_date_sk]` | 44.3% | 44.3% |
+| full mix | `partition by [day(event_ts)]` | 87.3% | 87.3% |
+
+Both are Spark-measured after running the advisor's own Spark DDL and `rewrite_data_files`.
+`tests/test_spark.py` checks the same properties on a smaller table.
 
 Spark needs Java 17+ and `pyspark<4.2`. Iceberg publishes Spark runtimes up to 4.1, and the
 runtime jar is fetched from Maven Central on first use (`AIP_SPARK_PACKAGES` overrides it).
