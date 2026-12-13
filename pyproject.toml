@@ -7,7 +7,7 @@ name = "auto-iceberg-partitioner"
 version = "0.1.0"
 description = "Workload-driven partitioning and clustering recommendations for Apache Iceberg tables, after AutoLiquid (PVLDB 19(12), 2026)."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 keywords = ["iceberg", "apache-iceberg", "partitioning", "clustering", "data-layout", "z-order", "lakehouse"]
 classifiers = [
@@ -16,6 +16,11 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Database",
 ]
 dependencies = [

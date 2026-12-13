@@ -14,3 +14,15 @@ uv run experiments/viability.py --sf 1          # per-candidate TPC-H detail
 
 If DuckDB cannot download its `tpch` extension itself, for example behind an HTTPS proxy,
 `bench.load_tpch_extension` downloads it with Python's `urllib`, which honours `HTTPS_PROXY`.
+
+## Continuous integration
+
+`.github/workflows/tests.yml` runs on every pull request and on pushes to `main`:
+
+- **test**: the full suite except the Spark tests, on Python 3.11, 3.12, 3.13 and 3.14,
+  installed from `uv.lock` (`uv sync --locked`).
+- **spark**: `tests/test_spark.py` on Python 3.13 with Java 17. The Iceberg runtime jar
+  is cached between runs.
+
+Python 3.10 is not supported: it reached end of life in October 2026, and current numpy,
+pyarrow and duckdb releases require 3.11 or newer.
