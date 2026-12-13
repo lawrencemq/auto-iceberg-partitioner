@@ -11,6 +11,7 @@ mapped into the same domain for its column:
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from decimal import Decimal
 from typing import Any
 
@@ -97,9 +98,20 @@ def encode_bound(value: Any, t: T.IcebergType) -> float | str | None:
     k = kind_of(t)
     if k == NUMERIC:
         return float(value)  # dates/times/timestamps already decode to ints
+    if isinstance(t, T.UUIDType):
+        return uuid_str(value)
     if k == STRING:
         return str(value)
     return None
+
+
+def uuid_str(value: Any) -> str:
+    """Canonical lowercase UUID text; its lexicographic order equals Iceberg's byte order."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, (bytes, bytearray)):
+        return str(uuid.UUID(bytes=bytes(value)))
+    return str(uuid.UUID(str(value)))
 
 
 def encode_literal(value: Any, t: T.IcebergType) -> float | str | None:
@@ -130,10 +142,14 @@ def encode_literal(value: Any, t: T.IcebergType) -> float | str | None:
                 ((value.hour * 60 + value.minute) * 60 + value.second) * 1_000_000 + value.microsecond
             )
         return float(value)
+    if isinstance(t, T.UUIDType):
+        return uuid_str(value)
     k = kind_of(t)
     if k == NUMERIC:
         if isinstance(value, (dt.date, dt.datetime)):
             raise TypeError(f"temporal literal for numeric column: {value!r}")
+        if isinstance(value, str) and isinstance(t, T.BooleanType):
+            return float(value.strip().lower() in ("true", "t", "1"))
         return float(value)
     if k == STRING:
         return str(value)
@@ -167,6 +183,8 @@ def to_decimal(v: float, t: T.DecimalType) -> Decimal:
 
 def raw_value(v: float | str, t: T.IcebergType) -> Any:
     """Domain value -> the python value Iceberg transforms (bucket/truncate) expect."""
+    if isinstance(t, T.UUIDType):
+        return uuid.UUID(str(v))
     if kind_of(t) == STRING:
         return str(v)
     if isinstance(t, T.DecimalType):
@@ -202,7 +220,7 @@ def encode_array(arr: pa.Array | pa.ChunkedArray, t: T.IcebergType) -> np.ndarra
     if k == STRING:
         vals = arr.to_pylist()
         if isinstance(t, T.UUIDType):
-            vals = [None if x is None else str(x) for x in vals]
+            vals = [None if x is None else uuid_str(x) for x in vals]
         return np.array(vals, dtype=object)
     raise TypeError(f"unsupported column type {t}")
 

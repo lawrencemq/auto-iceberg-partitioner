@@ -11,7 +11,7 @@ For each TPC-H table (lineitem, orders) at a given scale factor:
 
 Usage::
 
-    python experiments/viability.py --sf 1 --variants 5 --sample-fraction 0.1
+    uv run experiments/viability.py --sf 1 --variants 5 --sample-fraction 0.1
 """
 
 from __future__ import annotations

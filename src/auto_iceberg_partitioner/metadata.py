@@ -41,6 +41,12 @@ class FileSet:
     nulls: dict[str, np.ndarray] = field(default_factory=dict)
     # (column, num_buckets) -> bucket id per file (-1: file not bucketed this way)
     buckets: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
+    # column -> per file: is the file's partition spec a transform of this column?
+    partitioned: dict[str, np.ndarray] = field(default_factory=dict)
+
+    def partitioned_on(self, column: str) -> np.ndarray:
+        got = self.partitioned.get(column)
+        return got if got is not None else np.zeros(len(self), dtype=bool)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -137,10 +143,13 @@ class TableProfile:
             if spec is None:
                 continue
             for pos, pf in enumerate(spec.fields):
+                if isinstance(pf.transform, VoidTransform):
+                    continue
+                col = schema.find_column_name(pf.source_id)
+                if col is None:
+                    continue
+                files.partitioned.setdefault(col.lower(), np.zeros(n, dtype=bool))[i] = True
                 if isinstance(pf.transform, BucketTransform):
-                    col = schema.find_column_name(pf.source_id)
-                    if col is None:
-                        continue
                     key = (col.lower(), pf.transform.num_buckets)
                     arr = files.buckets.setdefault(key, np.full(n, -1, dtype=np.int64))
                     val = f.partition[pos]
@@ -228,15 +237,33 @@ class TableProfile:
         top = rows[: max(1, (len(rows) + 1) // 2)]
         return float(np.median(top))
 
-    def rows_per_file(self, override: float | None = None) -> float:
+    @property
+    def target_rows_per_file(self) -> float | None:
+        """Rows in a file of ``write.target-file-size-bytes``, at the table's on-disk row size."""
+        if not self.bytes_per_row:
+            return None
+        return max(1.0, self.target_file_size_bytes / self.bytes_per_row)
+
+    def has_small_files(self, fraction: float = 0.1) -> bool:
+        """Streaming-style tables: even the larger files are far below the target size."""
+        observed, target = self.observed_rows_per_file, self.target_rows_per_file
+        return bool(observed and target and self.num_files > 1 and observed < fraction * target)
+
+    def rows_per_file(self, override: float | None = None, small_file_fraction: float = 0.1) -> float:
+        """Rows per data file a re-layout would produce.
+
+        Normally learned from the table's full-size files. If the files are tiny compared with
+        the target size (micro-batch streaming), a re-layout implies compaction, so candidates
+        are simulated at the target size instead.
+        """
         if override:
             return float(override)
         observed = self.observed_rows_per_file
         if observed and self.num_files > 1:
+            if self.has_small_files(small_file_fraction):
+                return float(self.target_rows_per_file)
             return observed
-        if self.bytes_per_row:
-            return max(1.0, self.target_file_size_bytes / self.bytes_per_row)
-        return 1.0
+        return self.target_rows_per_file or 1.0
 
     def full_file_bytes(self, rows_per_file: float) -> float:
         return rows_per_file * self.bytes_per_row

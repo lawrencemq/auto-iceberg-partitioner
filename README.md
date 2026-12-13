@@ -1,20 +1,51 @@
 # auto-iceberg-partitioner
 
-Workload-driven **partitioning and clustering recommendations for Apache Iceberg tables**.
-Give it a table's Iceberg metadata and the SQL that runs against it. It returns a partition
-spec and a write ordering (linear sort or z-order), the evidence for the choice, and the DDL
-to apply it.
+**Tell it what queries you run. It tells you how to lay out your Iceberg table, and how much
+less data those queries will read, before you rewrite a single file.**
 
-The approach follows **AutoLiquid** (Nakandala et al., *"AutoLiquid: Autonomic Data Layout
-Optimization for the Databricks Lakehouse"*, PVLDB 19(12), 2026):
+![Measured pruning on physically rewritten Iceberg tables](docs/img/outcomes.png)
 
-1. a cheap heuristic proposes candidate layouts;
-2. **shadow verification** simulates each candidate on sampled data and replays the workload's
-   predicates against the simulated file statistics;
-3. a change is recommended only if it clears hysteresis and cost thresholds.
+## What it does
 
-The paper only chooses Delta Liquid Clustering keys. This library adapts the method to
-Iceberg partition transforms and sort orders. See [DESIGN.md](DESIGN.md).
+How an Iceberg table is partitioned and sorted decides how much data every query reads. A
+well-laid-out table lets the engine skip most files; a poorly laid-out one reads everything,
+however selective the filter. Choosing the layout by hand means guessing, and rewriting a
+large table to test a guess is expensive.
+
+This library replaces the guess with a measurement. Give it a table's Iceberg metadata and
+the SQL that runs against it, and it:
+
+1. **Recommends a layout**, partition first. It adds a sort or z-order only when that earns
+   its extra compaction cost.
+2. **Keeps files healthy.** It rejects partition specs that would leave files under 128 MiB,
+   with a small tail of small files tolerated.
+3. **Predicts the payoff.** It simulates each candidate on a sample of your data and replays
+   your queries against it, so it can say "this will skip 87% of bytes" before you change
+   anything.
+4. **Knows when to do nothing.** If the gain does not pay for the rewrite, the answer is KEEP.
+5. **Writes the DDL** to apply it, for Spark or Trino.
+
+The predictions hold up. On tables rewritten for real and measured with Spark or with
+Iceberg's own planner, predicted and actual data skipped agree to within a tenth of a point
+on every benchmark scenario. For example, on Spark, partitioning a retail sales table by day cut the data its
+queries read to 13% of what they read before, exactly as predicted. See [Outcomes](docs/outcomes.md) and
+[Engines](docs/engines.md).
+
+The method follows **AutoLiquid** (*"AutoLiquid: Autonomic Data Layout Optimization for the
+Databricks Lakehouse"*, PVLDB 19, 2026), adapted from Delta Liquid Clustering to Iceberg
+partition specs and sort orders.
+
+## Installation
+
+```bash
+pip install auto-iceberg-partitioner            # or: uv add auto-iceberg-partitioner
+pip install 'auto-iceberg-partitioner[spark]'   # + PySpark engine (needs Java 17+)
+pip install 'auto-iceberg-partitioner[bench]'   # + DuckDB harness and synthetic data generator
+pip install 'auto-iceberg-partitioner[trino]'   # + client for an existing Trino server
+```
+
+The advisor itself needs only pyiceberg, pyarrow, numpy and sqlglot, and Python 3.10+. It
+reads metadata and samples data files; it never writes to your table.
 
 ## Quick start
 
@@ -22,99 +53,53 @@ Iceberg partition transforms and sort orders. See [DESIGN.md](DESIGN.md).
 from pyiceberg.catalog import load_catalog
 from auto_iceberg_partitioner import Advisor
 
-table = load_catalog("prod").load_table("sales.store_sales")
-# or, from metadata alone: StaticTable.from_metadata("s3://.../metadata/00042-....metadata.json")
+table = load_catalog("prod").load_table("sales.orders")
+queries = [...]   # SQL text, or (sql, weight) pairs such as run counts from your query log
 
-queries = [...]                      # SQL text, or (sql, weight) pairs, e.g. run counts
-rec = Advisor(table, queries, dialect="trino").recommend()
-
+rec = Advisor(table, queries, dialect="spark").recommend()
 print(rec.explain())
-for stmt in rec.to_sql("spark"):     # or "trino"
+for stmt in rec.to_sql("spark", "prod.sales.orders"):
     print(stmt)
 ```
 
-Example output (TPC-H SF1 `orders`, TPC-H workload):
+Output, from a TPC-H `orders` table (trimmed):
 
 ```
-Table orders: 450 files, ...; current layout: partition by [-] sort by [-]
+Table orders: 450 files, 49.5 MiB, 1,500,000 rows; current layout: partition by [-] sort by [-]
+Workload: 60 scans; filtered columns: o_orderdate (42%), o_orderstatus (8%)
 Baseline (replayed on real manifests): ... 0.0% of bytes skipped
-Recommendation: CHANGE to partition by [-] sort by [o_orderdate]
-  verified benefit 123.5 scans saved ...
-ALTER TABLE orders WRITE ORDERED BY o_orderdate;
-CALL system.rewrite_data_files(table => 'orders', strategy => 'sort', options => map('rewrite-all', 'true'));
+Recommendation: CHANGE to partition by [month(o_orderdate)] sort by [-]
+  predicted bytes skipped: 36.6%
+  kind: partition; ... full rewrite 4 scans -> rewrite existing data now
+  partition files: ~80 partitions, ~432 files ...
+Rejected partition day(o_orderdate): 100% of bytes would sit in files under ... ; median file 21.0 KiB
+ALTER TABLE prod.sales.orders ADD PARTITION FIELD months(o_orderdate);
+CALL prod.system.rewrite_data_files(table => 'sales.orders', strategy => 'binpack', options => map('rewrite-all', 'true'));
 ```
 
-Useful knobs live in `AdvisorConfig`, e.g. `sample_bytes`, `top_k_verify`, `max_key_columns`,
-`alpha`/`theta` (hysteresis), and `clustering_cost_factor`. Pass a `FeedbackStore` to keep the
-paper's learning across runs: feedback re-ranking (Eq. 4/6) and the change count used for
-hysteresis.
+It chose monthly partitions over a sort, because partitioning is cheaper to maintain and
+nearly as effective here. It also rejected daily partitions, which would shred the table into
+tiny files. After the rewrite, queries skip 36.6% of the data they read today.
 
-## How it works
+**Joins.** If queries filter through dimension tables (`JOIN date_dim ... WHERE d_year = 2026`),
+pass those tables so the advisor can follow the join:
 
-| Stage (paper) | Here |
-|---|---|
-| 1. Telemetry | SQL parsed with sqlglot into per-table scans: conjunctive single-column predicates (`=`, ranges, `IN`, `LIKE 'p%'`, null checks, OR envelopes) and projected columns |
-| 2. Candidates | Eq. 2, `sum w * (1 - sigma) * ColProj`, with the paper's backoff for multi-column keys; candidates include partition transforms (time grains, identity, `bucket[N]`, `truncate[W]`) sized against the table's file size |
-| 3. Feedback | correction `delta_K` from earlier verifications (optional `FeedbackStore`) |
-| 4. Thresholds | exponential hysteresis `B_cur + alpha^n - 1`, relative margin `theta`; top-K verification set with a diversity cap and a single-column anchor |
-| 5. Shadow verification | file-level sample that always includes the files holding each column's extremes; rows grouped by partition, ordered (linear / z-order), cut into shadow files of the table's real size; min/max imputed for every filtered column; workload replayed |
-| 6. Decision | net-benefit check against clustering cost (Eq. 1), write-intensity gate (Eq. 7), benefit-gap check that decides whether to rewrite existing data |
-| 7. Feedback | `delta_K = (B_verified - B_estimated) / |Q|`, clamped to [-1, 1] |
+```python
+from auto_iceberg_partitioner import Dimension
 
-The baseline is exact rather than estimated: the workload is replayed against the table's
-real manifests (per-file min/max, null counts, bucket partition values).
-
-## Does it work? DuckDB-backed validation
-
-`auto_iceberg_partitioner.bench` uses DuckDB to generate TPC-H data. It physically writes any
-candidate layout to a local Iceberg catalog, using DuckDB `ORDER BY` for linear sorts, and
-measures ground-truth pruning with **pyiceberg's own planner**. That planner is a separate
-implementation from this library's replay, so the checks are not circular.
-
-TPC-H SF1, 10% file sample ([full report](experiments/results/viability_sf1.md)):
-
-| table | unclustered | expert key (paper Table 2) | recommended | verifier R² |
-|---|---:|---:|---:|---:|
-| lineitem | 0.0% | `l_shipdate`: 29.1% | `partition by [l_shipmode] sort by zorder(l_shipdate, l_receiptdate)`: **33.3%** | 1.0000 |
-| orders | 0.0% | `o_orderdate`: 37.0% | `o_orderdate`: **37.0%** | 1.0000 |
-
-(bytes skipped across the workload, measured on the physically written tables)
-
-The test suite checks the following against ground truth:
-
-- replay of real manifests matches pyiceberg's planner exactly, for 9 layouts including
-  month, identity, bucket and truncate partitions;
-- sample selectivities match DuckDB `count(*) FILTER (...)` exactly;
-- shadow-verification predictions match physically written layouts with R² ≥ 0.97 at a 10%
-  sample (observed: about 0.998);
-- the advisor matches or beats the expert key on lineitem and recovers `o_orderdate` on
-  orders;
-- applying a recommendation and re-running the advisor gives KEEP (no thrashing).
-
-Two bugs were caught this way:
-
-- File-level sampling missed the edge values of an ingestion-ordered column.
-- Iceberg `truncate` on decimals applies to the unscaled value.
-
-## Development
-
-```bash
-uv venv && uv pip install -e ".[test]"
-pytest                                   # ~2 min at SF0.1; AIP_TPCH_SF=0.01 for ~1 min
-python experiments/viability.py --sf 1   # writes experiments/results/viability_sf1.md
+dims = [Dimension.from_iceberg(catalog.load_table("sales.date_dim"))]
+rec = Advisor(table, queries, dialect="spark", dimensions=dims).recommend()
 ```
 
-If DuckDB cannot download its `tpch` extension itself (for example behind an HTTPS proxy),
-`bench.load_tpch_extension` downloads it with Python's `urllib`, which honours `HTTPS_PROXY`.
+More options are in [Configuration](docs/configuration.md).
 
-## Limitations (first pass)
+## Documentation
 
-- Evaluated only on TPC-H, which is uniform synthetic data. Skewed, real workloads are the next test.
-- The metric is data skipping (bytes and files pruned), not query latency.
-- Top-level primitive columns only: no nested fields. One partition field per candidate.
-- Delete files are ignored when profiling and sampling.
-- Iceberg metadata cannot record z-order, so for z-order recommendations the DDL is a
-  `rewrite_data_files` call. Z-ordered tables in the tests are written with this library's
-  own z-order function, so those particular accuracy checks are partly circular.
-- The cost constants (clustering costs about 20x a read, rewrite factor 2) come from the paper,
-  not from measurements on Iceberg engines.
+- [Why](docs/why.md) · [How it works](docs/how-it-works.md) · [Configuration](docs/configuration.md)
+- [Engines](docs/engines.md): Spark (primary), DuckDB and Trino
+- [Outcomes](docs/outcomes.md) · [The math](docs/math.md) · [Testing](docs/testing.md)
+- [Design](docs/design.md) · [Development](docs/development.md) · [Limitations](docs/limitations.md)
+
+## License
+
+[Apache License 2.0](LICENSE)

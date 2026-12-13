@@ -44,6 +44,7 @@ class Scan:
     weight: float = 1.0
     signature: str = ""
     source: str = field(default="", compare=False, repr=False)
+    dynamic_columns: frozenset[str] = frozenset()  # columns filtered only via joins
 
     @property
     def filtered_columns(self) -> frozenset[str]:
@@ -123,10 +124,37 @@ class Layout:
     def key(self) -> str:
         return str(self)
 
+    @property
+    def is_zorder(self) -> bool:
+        return self.sort is not None and self.sort.strategy == "zorder" and len(self.sort.columns) > 1
+
+    @property
+    def kind(self) -> str:
+        """Maintenance class, cheapest first: see :data:`LAYOUT_KINDS`."""
+        if self.is_trivial:
+            return "none"
+        if self.is_zorder:
+            return "zorder"
+        if self.sort is None:
+            return "partition"
+        return "partition+sort" if self.partition else "sort"
+
+    @property
+    def maintenance_rank(self) -> int:
+        """0 = partition only (writers route rows; no sort), up to 3 = z-order (most compute to
+        write and to keep clustered through compaction)."""
+        return LAYOUT_KINDS.index(self.kind)
+
     def __str__(self) -> str:
         part = ", ".join(str(p) for p in self.partition) or "-"
         sort = str(self.sort) if self.sort else "-"
         return f"partition by [{part}] sort by [{sort}]"
+
+
+# Layout kinds by maintenance cost. Partitioning is kept for free by every writer (rows are
+# routed to their partition); a sort must be re-applied by writers and by sort compactions;
+# z-order (multi-dimensional clustering, the paper's CLUSTER BY analogue) costs the most.
+LAYOUT_KINDS = ("none", "partition", "partition+sort", "sort", "zorder")
 
 
 def unique_layouts(layouts: Iterable[Layout]) -> list[Layout]:

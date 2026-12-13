@@ -9,12 +9,25 @@ description = "Workload-driven partitioning and clustering recommendations for A
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
+keywords = ["iceberg", "apache-iceberg", "partitioning", "clustering", "data-layout", "z-order", "lakehouse"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Topic :: Database",
+]
 dependencies = [
     "pyiceberg>=0.9",
     "pyarrow>=15",
     "numpy>=1.24",
     "sqlglot>=25",
 ]
+
+[project.urls]
+Homepage = "https://github.com/lawrencemq/auto-iceberg-partitioner"
+Repository = "https://github.com/lawrencemq/auto-iceberg-partitioner"
 
 [project.optional-dependencies]
 # DuckDB-backed benchmark harness: TPC-H generation, physical layout materialization, ground-truth pruning.
@@ -23,10 +36,39 @@ bench = [
     "pyiceberg[sql-sqlite]>=0.9",
     "pyiceberg-core>=0.4",
 ]
-test = [
-    "pytest>=8",
-    "auto-iceberg-partitioner[bench]",
+
+# PySpark + Iceberg engine (the primary engine); needs Java 17+.
+spark = [
+    "pyspark>=3.4,<4.2",  # Iceberg publishes Spark runtimes up to 4.1
 ]
+# Client for an existing Trino server with an Iceberg catalog.
+trino = [
+    "trino>=0.330",
+]
+
+# Development tooling (uv: `uv sync` installs the default "dev" group).
+[dependency-groups]
+test = [
+    "auto-iceberg-partitioner[bench]",
+    "pytest>=8",
+]
+# experiments/report.py: re-runs the experiments and renders the README charts.
+report = [
+    "auto-iceberg-partitioner[bench]",
+    "matplotlib>=3.8",
+]
+# tests/test_spark.py (skipped without pyspark or Java).
+spark = [
+    "auto-iceberg-partitioner[bench,spark]",
+]
+dev = [
+    { include-group = "test" },
+    { include-group = "spark" },
+    { include-group = "report" },
+]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["experiments/warehouse", ".github"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/auto_iceberg_partitioner"]
@@ -35,4 +77,8 @@ packages = ["src/auto_iceberg_partitioner"]
 testpaths = ["tests"]
 addopts = "-ra"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
-markers = ["slow: larger-scale DuckDB experiments"]
+markers = [
+    "slow: larger-scale DuckDB experiments",
+    "spark: PySpark + Iceberg end-to-end tests (need Java 17+; fetch the Iceberg runtime jar)",
+    "trino: tests against a Trino server (AIP_TRINO_URI)",
+]

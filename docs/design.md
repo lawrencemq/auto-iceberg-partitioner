@@ -35,25 +35,35 @@ between incremental and full re-clustering.
 | Observed-pruning baseline (Eq. 3) | **exact** replay against the real manifests |
 | Incremental vs. full re-cluster | spec and sort-order changes affect only new writes; `rewrite_data_files` for old data |
 | Write intensity | snapshot summaries (`added-files-size`) within the window |
+| One clustering cost `c = 20` | per kind: partition 2, linear sort 10, z-order 20 (additive) |
+| Dynamic file pruning (Photon) | engine-specific: Spark prunes join keys by partition values only |
 | Change count `n` | extra partition specs and sort orders in the metadata (or the `FeedbackStore`) |
 
 ## Module map
 
 ```
-workload.py     SQL -> Scan(predicates, projected columns, weight); constant folding, OR envelopes
+workload.py     SQL -> Scan(predicates, projected columns, weight); constant folding, OR envelopes,
+                dynamic (semi-join) filters from dimension data
+joins.py        Dimension tables: matching join keys for a dimension filter -> IN / BETWEEN
 values.py       one comparable value domain per column (floats / strings)
 metadata.py     TableProfile: FileSet of per-file bounds, null counts, bucket ids; history; writes
 predicates.py   file-level pruning (min/max + bucket projection), row-level masks, pyiceberg exprs
 selectivity.py  sigma(q, c): SampleSelectivity (exact on sample), BoundsSelectivity (manifests)
 transforms.py   Iceberg partition transforms on encoded arrays (Iceberg-spec bucket hashing)
 candidates.py   Eq. 2 scoring, partition / sort candidate generation, heuristic layout benefit
-simulate.py     sampling, writer-order simulation, shadow FileSet construction
+simulate.py     sampling, writer-order simulation, shadow FileSet construction, rank-space
+                imputation of per-file extremes for sparse samples
 replay.py       workload replay -> per-scan bytes/files read and "scans saved"
 policy.py       thresholds, write intensity, Eq. 1 cost model, benefit gap
 state.py        FeedbackStore (delta_K, verified flag, change count)
 advisor.py      Advisor / Recommendation: stages 1-7 run once per call
-ddl.py          Spark and Trino DDL
+ddl.py          Spark and Trino DDL; statements() for executing rendered DDL
+engines/        Engine interface (write a table in a layout, run DDL, measure scan pruning):
+                spark.py (primary: PySpark + Iceberg runtime, files read after runtime
+                filters), duckdb.py (pyiceberg writer + planner), trino.py (client)
 bench.py        DuckDB TPC-H generation, layout materialization, ground-truth pruning
+warehouse.py    synthetic retail star schema (all common Iceberg types), backfill / batch /
+                streaming ingestion, templated weighted workload
 ```
 
 ## Benefit units
@@ -65,10 +75,22 @@ is the only penalty for small files, so over-partitioning costs something.
 
 ## Deviations from the paper
 
-- **Partitioning.** Partition candidates must reach an average partition size of at least
-  one full-size data file (configurable) and stay under `max_partitions`. Temporal columns
-  get their finest valid grain and one coarser grain; low-NDV columns get identity; columns
-  filtered mostly by equality get a bucket; integers with ranges get a truncate.
+- **Partitioning, partition first.** The paper clusters; Iceberg's first tool is the
+  partition spec, which is cheap to maintain (writers route rows, compaction bin-packs). Each
+  kind of layout has its own maintenance cost factor and write-intensity gate, and a costlier
+  kind wins only if its net gain beats the cheaper kind's by `layout_preference_margin`.
+  The best partition-only candidate is always verified.
+- **File-size guardrails.** Each partition field is sized with Iceberg's compaction rule
+  (`SizeBasedFileRewriter`: floor plus a remainder over 75% of the target, balanced). A field
+  is accepted only if ≥ 85% of bytes land in files ≥ 128 MiB and ≤ 50% of files are small.
+  Temporal grains go finest-first (the two finest healthy ones are kept); identity falls back
+  to bucket or truncate; bucket counts shrink and truncate widths grow until healthy.
+  `AdvisorConfig.scaled_to` scales these thresholds for small test tables.
+- **Engine-aware join pruning.** Spark's runtime filters on Iceberg scans evaluate each
+  file's partition tuple, and Spark plans dynamic partition pruning only on partition source
+  columns. On Spark (`dynamic_filter_scope="partition"`) a join-derived filter therefore
+  prunes only files partitioned on that column; sort keys get no credit for joins. Verified
+  against Spark in `tests/test_spark.py`.
 - **Granularity floors in the heuristic.** A layout cannot prune below `1/files`, a
   partition field cannot prune below `1/partitions`, and a k-column z-order resolves each
   column only to about `files^(-1/k)`.
@@ -92,13 +114,19 @@ is the only penalty for small files, so over-partitioning costs something.
 
 ## Validation strategy
 
-Everything is checked against independent ground truth produced with DuckDB and pyiceberg
-(`tests/test_ground_truth.py`, `tests/test_advisor.py`, `experiments/viability.py`).
+Everything is checked against independent ground truth:
+
+- pyiceberg's planner and DuckDB (`tests/test_ground_truth.py`, `tests/test_advisor.py`,
+  `experiments/viability.py`);
+- Spark itself (`tests/test_spark.py`, `experiments/spark_engine.py`): Spark writes the
+  tables, runs the advisor's DDL and reports the files each Iceberg scan actually read after
+  runtime filtering.
 
 ## Next steps
 
-- Skewed and real-world workloads, such as TPC-DS and replayed query logs with skewed data.
+- Real-world workloads: replayed production query logs (the retail warehouse is synthetic).
 - Query latency via DuckDB's iceberg extension, beyond pruning counts.
 - Multi-field partition specs; nested columns; delete files.
 - Ingesting Iceberg `ScanReport` metrics as telemetry, and observed pruning for Eq. 3.
 - Calibrating the cost constants on Spark and Trino.
+- Running the Trino engine in CI (it is written against the client API but untested here).

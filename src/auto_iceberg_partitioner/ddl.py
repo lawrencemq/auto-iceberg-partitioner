@@ -23,8 +23,18 @@ def _trino_field(pf: PartitionFieldSpec) -> str:
     return f"{name}({pf.column})"
 
 
+def _spark_call(table: str) -> tuple[str, str]:
+    """``CALL`` prefix and table argument: procedures live in the table's catalog, so a
+    ``catalog.db.table`` name calls ``catalog.system.*`` with ``table => 'db.table'``."""
+    parts = table.split(".")
+    if len(parts) >= 3:
+        return f"{parts[0]}.system", ".".join(parts[1:])
+    return "system", table
+
+
 def spark_sql(table: str, current: Layout, target: Layout, rewrite: bool) -> list[str]:
     out: list[str] = []
+    proc, arg = _spark_call(table)
     cur = {str(p): p for p in current.partition}
     new = {str(p): p for p in target.partition}
     for key, pf in cur.items():
@@ -44,7 +54,7 @@ def spark_sql(table: str, current: Layout, target: Layout, rewrite: bool) -> lis
         )
         cols = ", ".join(s.columns)
         out.append(
-            f"CALL system.rewrite_data_files(table => '{table}', strategy => 'sort', "
+            f"CALL {proc}.rewrite_data_files(table => '{arg}', strategy => 'sort', "
             f"sort_order => 'zorder({cols})'"
             + (", options => map('rewrite-all', 'true'));" if rewrite else ");")
         )
@@ -54,7 +64,7 @@ def spark_sql(table: str, current: Layout, target: Layout, rewrite: bool) -> lis
     if rewrite:
         strategy = "sort" if s is not None else "binpack"
         out.append(
-            f"CALL system.rewrite_data_files(table => '{table}', strategy => '{strategy}', "
+            f"CALL {proc}.rewrite_data_files(table => '{arg}', strategy => '{strategy}', "
             f"options => map('rewrite-all', 'true'));"
         )
     return out
@@ -76,4 +86,15 @@ def trino_sql(table: str, current: Layout, target: Layout, rewrite: bool) -> lis
         out.append(f"ALTER TABLE {table} SET PROPERTIES {', '.join(props)};")
     if rewrite:
         out.append(f"ALTER TABLE {table} EXECUTE optimize;")
+    return out
+
+
+def statements(sql: list[str]) -> list[str]:
+    """Executable statements from rendered DDL: comment lines dropped, ``;`` stripped."""
+    out = []
+    for stmt in sql:
+        body = "\n".join(line for line in stmt.splitlines() if not line.strip().startswith("--")).strip()
+        body = body.rstrip(";").strip()
+        if body:
+            out.append(body)
     return out

@@ -22,6 +22,7 @@ from pyiceberg.schema import Schema
 from sqlglot import exp
 
 from . import values as V
+from .joins import Dimension, dynamic_predicate
 from .model import Predicate, Scan
 
 log = logging.getLogger(__name__)
@@ -342,13 +343,97 @@ def _signature(tree: exp.Expression) -> str:
     return tree.copy().transform(strip).sql()
 
 
+def _conjuncts(node: exp.Expression) -> list[exp.Expression]:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if isinstance(node, exp.And):
+        return _conjuncts(node.left) + _conjuncts(node.right)
+    return [node]
+
+
+def _select_sources(select: exp.Select) -> dict[str, str]:
+    """alias -> table name for the tables directly in a SELECT's FROM / JOINs."""
+    out: dict[str, str] = {}
+    frm = select.args.get("from_") or select.args.get("from")
+    nodes = [frm.this] if frm is not None else []
+    nodes += [j.this for j in select.args.get("joins") or []]
+    for n in nodes:
+        if isinstance(n, exp.Table):
+            out[n.alias_or_name.lower()] = n.name.lower()
+    return out
+
+
+def _resolve_dimension(col: exp.Column, sources: dict[str, str], own_alias: str,
+                       dimensions: Mapping[str, Dimension]):
+    qual = col.table.lower()
+    name = col.name.lower()
+    if qual:
+        table = sources.get(qual)
+        dim = dimensions.get(table) if table else None
+        return (qual, dim) if dim is not None and name in dim.types else None
+    for alias, table in sources.items():
+        dim = dimensions.get(table)
+        if alias != own_alias and dim is not None and name in dim.types:
+            return alias, dim
+    return None
+
+
+def _dimension_filters(dim: Dimension, alias: str, conds: list, single_source: bool) -> list[Predicate]:
+    dctx = _ScanContext(alias, dim.types, single_source)
+    preds: list[Predicate] = []
+    for c in conds:
+        preds.extend(_extract(c, dctx))
+    return [q for p in preds if (q := _coerce(p, dim.types)) is not None]
+
+
+def _dynamic_filters(select: exp.Select, ctx: _ScanContext, conds: list,
+                     dimensions: Mapping[str, Dimension], max_in_list: int) -> list[Predicate]:
+    sources = _select_sources(select)
+    out: list[Predicate] = []
+    for cond in conds:
+        for node in _conjuncts(cond):
+            if isinstance(node, exp.EQ) and isinstance(node.left, exp.Column) and isinstance(node.right, exp.Column):
+                for mine, other in ((node.left, node.right), (node.right, node.left)):
+                    col = ctx.owns(mine)
+                    hit = _resolve_dimension(other, sources, ctx.alias, dimensions) if col else None
+                    if hit is None:
+                        continue
+                    dalias, dim = hit
+                    dpreds = _dimension_filters(dim, dalias, conds, single_source=False)
+                    if dpreds:
+                        keys = dim.matching_keys(dpreds, other.name)
+                        out.append(dynamic_predicate(col, keys, max_in_list))
+                    break
+            elif isinstance(node, exp.In) and node.args.get("query") is not None:
+                col = _column_of(node.this, ctx)
+                sub = node.args["query"]
+                sub = sub.this if isinstance(sub, exp.Subquery) else sub
+                if col is None or not isinstance(sub, exp.Select) or len(sub.expressions) != 1:
+                    continue
+                key = sub.expressions[0]
+                srcs = _select_sources(sub)
+                if not isinstance(key, exp.Column) or len(srcs) != 1:
+                    continue
+                ((salias, sname),) = srcs.items()
+                dim = dimensions.get(sname)
+                if dim is None or key.name.lower() not in dim.types:
+                    continue
+                where = sub.args.get("where")
+                dpreds = _dimension_filters(dim, salias, [where.this] if where is not None else [], True)
+                if dpreds:
+                    out.append(dynamic_predicate(col, dim.matching_keys(dpreds, key.name), max_in_list))
+    return out
+
+
 def _scans_from_tree(
     tree: exp.Expression,
     target: Sequence[str],
     columns: ColumnTypes | None,
     weight: float,
     source: str,
-) -> list[tuple[list[Predicate], set[str], str]]:
+    dimensions: Mapping[str, Dimension] | None = None,
+    max_in_list: int = 256,
+) -> list[tuple[list[Predicate], set[str], str, list[Predicate]]]:
     sig = _signature(tree)
     out = []
     for tbl in tree.find_all(exp.Table):
@@ -372,6 +457,7 @@ def _scans_from_tree(
         preds: list[Predicate] = []
         for c in conds:
             preds.extend(_extract(c, ctx))
+        dynamic = _dynamic_filters(select, ctx, conds, dimensions, max_in_list) if dimensions else []
 
         projected: set[str] = set()
         star = any(
@@ -386,8 +472,8 @@ def _scans_from_tree(
             name = ctx.owns(col)
             if name:
                 projected.add(name)
-        projected.update(p.column for p in preds)
-        out.append((preds, projected, sig))
+        projected.update(p.column for p in preds + dynamic)
+        out.append((preds, projected, sig, dynamic))
     return out
 
 
@@ -445,14 +531,23 @@ class Workload:
         table: str,
         schema: Schema | ColumnTypes | None = None,
         dialect: str | None = None,
+        dimensions: Mapping[str, Dimension] | Iterable[Dimension] | None = None,
+        max_in_list: int = 256,
     ) -> "Workload":
         """Parse SQL statements into scans of ``table`` (``name`` or ``db.name``).
 
         ``queries`` items are SQL strings or ``(sql, weight)`` pairs, e.g. execution counts
         or bytes-scanned weights. With a ``schema``, literals are coerced to each column's
         value domain and unknown columns are dropped; the advisor always passes one.
+
+        ``dimensions`` (see :class:`~auto_iceberg_partitioner.joins.Dimension`) enables
+        join-induced dynamic filters: equi-joins to a filtered dimension, and
+        ``col IN (SELECT key FROM dim WHERE ...)`` semi-joins, become ``IN`` / range
+        predicates on this table's join column.
         """
         target = [p.lower() for p in table.split(".")]
+        if dimensions is not None and not isinstance(dimensions, Mapping):
+            dimensions = {d.name: d for d in dimensions}
         columns = column_types(schema) if schema is not None else None
         scans: list[Scan] = []
         skipped: list[str] = []
@@ -465,16 +560,19 @@ class Workload:
                 skipped.append(sql)
                 continue
             for tree in trees:
-                for preds, projected, sig in _scans_from_tree(tree, target, columns, weight, sql):
+                found = _scans_from_tree(tree, target, columns, weight, sql, dimensions, max_in_list)
+                for preds, projected, sig, dynamic in found:
                     if columns is not None:
                         preds = [q for p in preds if (q := _coerce(p, columns)) is not None]
+                        dynamic = [q for p in dynamic if (q := _coerce(p, columns)) is not None]
                     scans.append(
                         Scan(
-                            predicates=tuple(preds),
+                            predicates=tuple(preds + dynamic),
                             projected_columns=frozenset(projected),
                             weight=weight,
                             signature=sig,
                             source=sql,
+                            dynamic_columns=frozenset(p.column for p in dynamic),
                         )
                     )
         return cls(scans, skipped)
