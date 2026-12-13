@@ -102,4 +102,4 @@ More options are in [Configuration](docs/configuration.md).
 
 ## License
 
-Apache-2.0
+[Apache License 2.0](LICENSE)
