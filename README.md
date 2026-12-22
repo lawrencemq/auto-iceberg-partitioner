@@ -44,7 +44,7 @@ pip install 'auto-iceberg-partitioner[bench]'   # + DuckDB harness and synthetic
 pip install 'auto-iceberg-partitioner[trino]'   # + client for an existing Trino server
 ```
 
-The advisor itself needs only pyiceberg, pyarrow, numpy and sqlglot, and Python 3.10+. It
+The advisor itself needs only pyiceberg, pyarrow, numpy and sqlglot, and Python 3.11+. It
 reads metadata and samples data files; it never writes to your table.
 
 ## Quick start
