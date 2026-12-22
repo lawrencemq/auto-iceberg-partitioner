@@ -26,3 +26,29 @@ If DuckDB cannot download its `tpch` extension itself, for example behind an HTT
 
 Python 3.10 is not supported: it reached end of life in October 2026, and current numpy,
 pyarrow and duckdb releases require 3.11 or newer.
+
+## Releasing to PyPI
+
+`.github/workflows/publish.yml` publishes with PyPI
+[Trusted Publishing](https://docs.pypi.org/trusted-publishers/): GitHub Actions proves its
+identity to PyPI directly, so no API token is stored anywhere.
+
+One-time setup:
+
+1. On PyPI, under *Your projects → Publishing → Add a new pending publisher*: project
+   `auto-iceberg-partitioner`, owner `lawrencemq`, repository `auto-iceberg-partitioner`,
+   workflow `publish.yml`, environment `pypi`.
+2. For dry runs, do the same on [TestPyPI](https://test.pypi.org) with environment `testpypi`.
+3. In GitHub, under *Settings → Environments*, create `pypi` and `testpypi`. Adding yourself
+   as a required reviewer on `pypi` makes every release wait for your approval.
+
+Each release:
+
+1. Bump `version` in `pyproject.toml`, run `uv lock`, and merge to `main`.
+2. Optional dry run: *Actions → publish → Run workflow* publishes to TestPyPI; then
+   `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ auto-iceberg-partitioner`.
+3. Create a GitHub release with tag `vX.Y.Z` matching the version. The workflow builds,
+   checks the tag against the version, runs `twine check`, smoke-tests the wheel and
+   publishes to PyPI.
+
+A version can be uploaded to PyPI only once, even if it is later deleted.

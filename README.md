@@ -3,7 +3,7 @@
 **Tell it what queries you run. It tells you how to lay out your Iceberg table, and how much
 less data those queries will read, before you rewrite a single file.**
 
-![Measured pruning on physically rewritten Iceberg tables](docs/img/outcomes.png)
+![Measured pruning on physically rewritten Iceberg tables](https://raw.githubusercontent.com/lawrencemq/auto-iceberg-partitioner/main/docs/img/outcomes.png)
 
 ## What it does
 
@@ -28,8 +28,8 @@ the SQL that runs against it, and it:
 The predictions hold up. On tables rewritten for real and measured with Spark or with
 Iceberg's own planner, predicted and actual data skipped agree to within a tenth of a point
 on every benchmark scenario. For example, on Spark, partitioning a retail sales table by day cut the data its
-queries read to 13% of what they read before, exactly as predicted. See [Outcomes](docs/outcomes.md) and
-[Engines](docs/engines.md).
+queries read to 13% of what they read before, exactly as predicted. See [Outcomes](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/outcomes.md) and
+[Engines](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/engines.md).
 
 The method follows **AutoLiquid** (*"AutoLiquid: Autonomic Data Layout Optimization for the
 Databricks Lakehouse"*, PVLDB 19, 2026), adapted from Delta Liquid Clustering to Iceberg
@@ -91,15 +91,15 @@ dims = [Dimension.from_iceberg(catalog.load_table("sales.date_dim"))]
 rec = Advisor(table, queries, dialect="spark", dimensions=dims).recommend()
 ```
 
-More options are in [Configuration](docs/configuration.md).
+More options are in [Configuration](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/configuration.md).
 
 ## Documentation
 
-- [Why](docs/why.md) · [How it works](docs/how-it-works.md) · [Configuration](docs/configuration.md)
-- [Engines](docs/engines.md): Spark (primary), DuckDB and Trino
-- [Outcomes](docs/outcomes.md) · [The math](docs/math.md) · [Testing](docs/testing.md)
-- [Design](docs/design.md) · [Development](docs/development.md) · [Limitations](docs/limitations.md)
+- [Why](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/why.md) · [How it works](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/how-it-works.md) · [Configuration](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/configuration.md)
+- [Engines](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/engines.md): Spark (primary), DuckDB and Trino
+- [Outcomes](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/outcomes.md) · [The math](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/math.md) · [Testing](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/testing.md)
+- [Design](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/design.md) · [Development](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/development.md) · [Limitations](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/limitations.md)
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/LICENSE)
