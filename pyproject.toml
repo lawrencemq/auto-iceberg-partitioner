@@ -8,12 +8,12 @@ version = "0.1.0"
 description = "Workload-driven partitioning and clustering recommendations for Apache Iceberg tables, after AutoLiquid (PVLDB 19(12), 2026)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 keywords = ["iceberg", "apache-iceberg", "partitioning", "clustering", "data-layout", "z-order", "lakehouse"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -33,6 +33,8 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/lawrencemq/auto-iceberg-partitioner"
 Repository = "https://github.com/lawrencemq/auto-iceberg-partitioner"
+Documentation = "https://github.com/lawrencemq/auto-iceberg-partitioner/tree/main/docs"
+Issues = "https://github.com/lawrencemq/auto-iceberg-partitioner/issues"
 
 [project.optional-dependencies]
 # DuckDB-backed benchmark harness: TPC-H generation, physical layout materialization, ground-truth pruning.
