@@ -423,6 +423,17 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
     """
     cols = [s.column for s in scores if s.column in ladders]
     made = 0
+    alone: dict[str, float] = {}
+
+    def splits_further(spec, sizing) -> bool:
+        """A pair must cut the data finer than its finest field alone (``year`` over a
+        single year adds nothing to ``store_id``)."""
+        for f in spec:
+            if str(f) not in alone:
+                s = sized((f,))
+                alone[str(f)] = s.partitions if s is not None else 1.0
+        return sizing.partitions > 1.05 * max(alone[str(f)] for f in spec)
+
     for i, a in enumerate(cols):
         for b in cols[i + 1:]:
             if made >= config.max_multi_field_specs:
@@ -435,7 +446,7 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
                 for fb in ladders[second]:
                     spec = (fa, fb)
                     sizing = sized(spec)
-                    if sizing is None:
+                    if sizing is None or not splits_further(spec, sizing):
                         continue
                     if healthy(sizing):
                         accept(spec, sizing)
@@ -510,7 +521,9 @@ def heuristic_benefit(layout: Layout, ctx: HeuristicContext) -> float:
     for sig, ops, cp, w, dyn in zip(ws.sigmas, ws.ops, ws.colprojs, ws.weights, dyn_of):
         if not sig:
             continue
-        sortable = (lambda c: c not in dyn) if ctx.dynamic_filter_scope == "partition" else (lambda c: True)
+        def sortable(c: str, dyn: frozenset[str] = dyn) -> bool:
+            return ctx.dynamic_filter_scope != "partition" or c not in dyn
+
         parts: list[float] = []
         used: set[str] = set()
         for pf in layout.partition:

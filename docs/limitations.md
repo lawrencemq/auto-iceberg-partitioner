@@ -6,7 +6,7 @@
   Row-group (Parquet page index) pruning inside files is not modeled.
 - **Scope of the model.**
   - Top-level primitive columns only; no nested fields.
-  - One partition field per candidate.
+  - At most two partition fields per spec; truncate is proposed for integers only.
   - Delete files are ignored when profiling and sampling.
 - **Z-order is circular in the tests.** Iceberg metadata cannot record z-order, so the DDL is
   a `rewrite_data_files` call. Z-ordered tables in the tests are written with this library's

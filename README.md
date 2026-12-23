@@ -15,8 +15,9 @@ large table to test a guess is expensive.
 This library replaces the guess with a measurement. Give it a table's Iceberg metadata and
 the SQL that runs against it, and it:
 
-1. **Recommends a layout**, partition first. It adds a sort or z-order only when that earns
-   its extra compaction cost.
+1. **Recommends a layout**, partition first, with one or two partition fields (such as
+   `day(event_ts), channel`). It adds a sort or z-order only when that earns its extra
+   compaction cost.
 2. **Keeps files healthy.** It rejects partition specs that would leave files under 128 MiB,
    with a small tail of small files tolerated.
 3. **Predicts the payoff.** It simulates each candidate on a sample of your data and replays
@@ -95,7 +96,7 @@ More options are in [Configuration](https://github.com/lawrencemq/auto-iceberg-p
 
 ## Documentation
 
-- [Why](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/why.md) · [How it works](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/how-it-works.md) · [Configuration](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/configuration.md)
+- [Why](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/why.md) · [How it works](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/how-it-works.md) · [Partition specs](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/partitioning.md) · [Configuration](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/configuration.md)
 - [Engines](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/engines.md): Spark (primary), DuckDB and Trino
 - [Outcomes](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/outcomes.md) · [The math](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/math.md) · [Testing](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/testing.md)
 - [Design](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/design.md) · [Development](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/development.md) · [Limitations](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/limitations.md)

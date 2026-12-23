@@ -30,8 +30,9 @@ flowchart LR
    bounds, null counts and bucket partition values. The current benefit is therefore exact,
    not estimated.
 3. **Candidates and the heuristic** (Eq. 2). Columns are scored by filter frequency and
-   selectivity. Candidates are partition transforms sized against the table, combined with
-   linear and z-order sorts of up to `max_key_columns` columns.
+   selectivity. Candidates are partition specs of one or two fields, each sized against the
+   table's file-size rules ([Partition specs](partitioning.md)), combined with linear and
+   z-order sorts of up to `max_key_columns` columns.
 4. **Thresholds** (Eq. 5). Hysteresis plus a diverse top-K. The best single-column sort is
    always verified, as an anchor.
 5. **Shadow verification.** Each candidate is simulated on a file-level sample:

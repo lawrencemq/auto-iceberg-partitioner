@@ -13,6 +13,7 @@ from . import ddl
 from .candidates import (
     HeuristicContext,
     ColumnScore,
+    PartitionCandidate,
     PartitionRejection,
     PartitionSizing,
     fmt_bytes,
@@ -77,6 +78,8 @@ class Recommendation:
     partition_only: CandidateReport | None = None  # best verified partition-only layout
     partition_sizing: PartitionSizing | None = None  # expected files of the chosen spec
     rejected_partitions: list[PartitionRejection] = field(default_factory=list)
+    # every partition spec that passed the file-size check, with its sizing
+    partition_specs: list[PartitionCandidate] = field(default_factory=list)
 
     @property
     def baseline_benefit(self) -> float:
@@ -334,6 +337,20 @@ class Advisor:
                 if anchor is not None:
                     to_verify.append(anchor)
 
+        # A multi-field spec must beat each of its fields alone: verify those too, so the
+        # simplicity rule can fall back to one field when the second adds little.
+        keys = {c.layout.key for c in to_verify}
+        for c in list(to_verify):
+            if len(c.layout.partition) < 2:
+                continue
+            for pf in c.layout.partition:
+                single = Layout((pf,)).key
+                if single not in keys:
+                    match = next((x for x in cands if x.layout.key == single), None)
+                    if match is not None:
+                        to_verify.append(match)
+                        keys.add(single)
+
         # ---- Stage 5: shadow verification
         verified = bool(verify and sample is not None and sample.num_rows and to_verify)
         if verified:
@@ -426,4 +443,5 @@ class Advisor:
             partition_sizing=(sizing_of.get(spec_str(layout.partition))
                               if action == CHANGE and layout.partition else None),
             rejected_partitions=rejected,
+            partition_specs=parts,
         )

@@ -2,6 +2,8 @@
 
 - [Why](why.md): why table layout matters, and why it is hard to choose by hand.
 - [How it works](how-it-works.md): the pipeline, from SQL log to recommendation.
+- [Partition specs](partitioning.md): the kinds of partition field, two-field specs and the
+  file-size check, with measured results.
 - [Configuration](configuration.md): inputs, outputs and `AdvisorConfig` settings.
 - [Engines](engines.md): Spark (primary), DuckDB and Trino, and what Spark measurements
   taught the model about joins.

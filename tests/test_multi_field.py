@@ -173,13 +173,15 @@ def test_simulated_files_carry_every_partition_field(prof, full_sample):
     "names, expected",
     [
         (("daily_channel",), "day(event_date), channel"),
-        (("store_day",), "month(event_date), store_id"),
+        # month(event_date), store_id skips 99.0% and store_id alone 98.0%: within the
+        # simplicity tolerance, so the single field wins.
+        (("store_day",), "store_id"),
         (("daily_channel", "store_day"), "day(event_date), channel"),
     ],
 )
 def test_multi_field_recommendation_matches_physical_pruning(wh, dims, sales, cfg, catalog, names, expected):
-    """The recommended two-field spec, physically written, prunes as predicted and beats each
-    of its fields on its own."""
+    """The recommendation, physically written, prunes as predicted; a two-field spec beats
+    each of its fields on its own."""
     sql = queries(wh, *names)
     rec = Advisor(sales, sql, table_name="sales", dialect="duckdb", now_ms=0, dimensions=dims,
                   config=cfg).recommend()
@@ -194,6 +196,10 @@ def test_multi_field_recommendation_matches_physical_pruning(wh, dims, sales, cf
     got = measured_skipped(phys, sql, dims)
     assert rec.best.replay.bytes_skipped == pytest.approx(got, abs=0.01)
 
+    if len(rec.layout.partition) < 2:
+        verified_pairs = [c for c in rec.candidates if len(c.layout.partition) == 2 and c.verified is not None]
+        assert verified_pairs, "the pair was considered and verified, then lost to one field"
+        return
     for pf in rec.layout.partition:  # each field alone prunes less
         alone = bench.write_table(catalog, f"bench.mf_{tag}_{pf.column}", wh.batches("backfill"),
                                   Layout((pf,)), rows_per_file=ROWS_PER_FILE)

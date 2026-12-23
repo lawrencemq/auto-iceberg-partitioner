@@ -32,6 +32,12 @@ with SparkEngine("/tmp/warehouse") as spark:            # local[2], Hadoop catal
   partition tuple, not its column statistics. Iceberg's `resultDataFiles` metric is fixed at
   planning time and misses this, so the engine counts the files left after runtime
   filtering.
+- **The partition value, not the file's range.** With a transform such as `truncate(7, k)`,
+  a file is read when its whole 7-key partition admits a join key, even if the file's own
+  min/max would rule it out. Replay tests join filters on the transformed partition value,
+  the way Iceberg does.
+
+![Spark-measured join pruning by layout, against the two replay modes](img/spark_joins.png)
 
 Fact-table bytes skipped on the star-join queries:
 
@@ -42,6 +48,7 @@ Fact-table bytes skipped on the star-join queries:
 | `partition by [sold_date_sk] sort by [item_sk]` | 44.3% | 44.3% | 66.2% |
 | `sort by [sold_date_sk]` | 0.0% | 0.0% | 44.3% |
 | `sort by [zorder(sold_date_sk, item_sk)]` | 0.0% | 0.0% | 65.3% |
+| `partition by [truncate(7, sold_date_sk), bucket(8, item_sk)]` | 35.7% | 35.7% | 35.7% |
 
 Replay with `scope="partition"` matches Spark on every layout. With `scope="stats"`, which is
 right for Trino and pyiceberg, it would credit sorts with join pruning that Spark never
@@ -50,9 +57,11 @@ delivers. With `dialect="spark"` the advisor uses the partition scope (`"auto"`)
 | workload | recommendation | predicted | Spark measured |
 |---|---|---:|---:|
 | star joins | `partition by [sold_date_sk]` | 44.3% | 44.3% |
-| full mix | `partition by [day(event_ts)]` | 87.3% | 87.3% |
+| two-column filters | `partition by [day(event_date), channel]` | 97.0% | 97.0% |
+| full mix | `partition by [sold_date_sk]` | 90.6% | 90.6% |
 
-Both are Spark-measured after running the advisor's own Spark DDL and `rewrite_data_files`.
+On the full mix, `sold_date_sk` (the day number) partitions the data the way `day(event_ts)`
+does, and Spark can also use it to prune the date-dimension joins. All three are Spark-measured after running the advisor's own Spark DDL and `rewrite_data_files`.
 `tests/test_spark.py` checks the same properties on a smaller table.
 
 Spark needs Java 17+ and `pyspark<4.2`. Iceberg publishes Spark runtimes up to 4.1, and the
