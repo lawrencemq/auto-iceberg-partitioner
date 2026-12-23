@@ -43,6 +43,9 @@ class FileSet:
     buckets: dict[tuple[str, int], np.ndarray] = field(default_factory=dict)
     # column -> per file: is the file's partition spec a transform of this column?
     partitioned: dict[str, np.ndarray] = field(default_factory=dict)
+    # (column, transform) -> per file: is the file partitioned by this transform of the column?
+    # e.g. ("sold_date_sk", "truncate[7]"). Lets join filters be tested on partition values.
+    partition_transforms: dict[tuple[str, str], np.ndarray] = field(default_factory=dict)
 
     def partitioned_on(self, column: str) -> np.ndarray:
         got = self.partitioned.get(column)
@@ -149,6 +152,10 @@ class TableProfile:
                 if col is None:
                     continue
                 files.partitioned.setdefault(col.lower(), np.zeros(n, dtype=bool))[i] = True
+                tr = _iceberg_transform_str(pf.transform)
+                if tr is not None:
+                    key = (col.lower(), tr)
+                    files.partition_transforms.setdefault(key, np.zeros(n, dtype=bool))[i] = True
                 if isinstance(pf.transform, BucketTransform):
                     key = (col.lower(), pf.transform.num_buckets)
                     arr = files.buckets.setdefault(key, np.full(n, -1, dtype=np.int64))

@@ -16,6 +16,7 @@ from .candidates import (
     PartitionRejection,
     PartitionSizing,
     fmt_bytes,
+    spec_str,
     generate_layouts,
     heuristic_benefit,
     partition_candidates,
@@ -292,13 +293,14 @@ class Advisor:
                 f"table ({fmt_bytes(prof.total_bytes)}) is smaller than two "
                 f"{fmt_bytes(cfg.effective_min_file_bytes)} files: no partitioning"
             )
-        sizing_of = {str(p.field): p.sizing for p in parts}
+        sizing_of = {p.key: p.sizing for p in parts}
         sorts = sort_candidates(scores, cfg)
         layouts = generate_layouts(parts, sorts, cfg)
         ctx = HeuristicContext(
             ws,
             files_estimate=max(prof.total_rows / rows_per_file, 1.0) if rows_per_file else 1.0,
-            partitions={str(p.field): p.partitions for p in parts},
+            partitions={k: v for p in parts for k, v in p.field_partitions.items()},
+            dynamic_filter_scope=self.dynamic_filter_scope,
         )
 
         # ---- Stage 3: feedback re-ranking; Stage 4: thresholds
@@ -308,7 +310,10 @@ class Advisor:
             delta = self.feedback.correction(uuid, layout.key) if self.feedback else None
             adj = est + (delta * len(wl) if delta is not None else 0.0)
             cands.append(CandidateReport(layout, est, adj, passed_threshold=adj >= bar))
-        cands.sort(key=lambda c: -c.adjusted)
+        # Ties (the heuristic saturates when filters are very selective) go to the simpler
+        # layout: cheaper kind, then fewer partition fields, then fewer columns.
+        cands.sort(key=lambda c: (-round(c.adjusted, 9), c.layout.maintenance_rank,
+                                  len(c.layout.partition), len(c.layout.columns)))
         to_verify = _diverse_top_k([c for c in cands if c.passed_threshold], cfg)
         if (
             not to_verify and cands and cfg.one_time_verification
@@ -418,7 +423,7 @@ class Advisor:
             table_name=self.table_name,
             stats=stats,
             partition_only=partition_only,
-            partition_sizing=(sizing_of.get(str(layout.partition[0]))
+            partition_sizing=(sizing_of.get(spec_str(layout.partition))
                               if action == CHANGE and layout.partition else None),
             rejected_partitions=rejected,
         )

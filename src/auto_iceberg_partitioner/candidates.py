@@ -16,7 +16,7 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass, field
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import numpy as np
 from pyiceberg import types as T
@@ -36,6 +36,7 @@ class WorkloadStats:
     ops: list[dict[str, frozenset[str]]]  # per scan: column -> predicate ops
     colprojs: np.ndarray
     weights: np.ndarray
+    dynamic: list[frozenset[str]] = field(default_factory=list)  # per scan: join-filter columns
 
     @property
     def total_weight(self) -> float:
@@ -61,7 +62,8 @@ def workload_stats(workload: Workload, estimator: SelectivityEstimator, profile:
         ops.append({c: frozenset(p.op for p in ps) for c, ps in by_col.items()})
     colprojs = np.array([profile.colproj(s) for s in workload.scans], dtype=np.float64)
     weights = np.array([s.weight for s in workload.scans], dtype=np.float64)
-    return WorkloadStats(sigmas, ops, colprojs, weights)
+    dynamic = [frozenset(getattr(s, "dynamic_columns", ()) or ()) for s in workload.scans]
+    return WorkloadStats(sigmas, ops, colprojs, weights, dynamic)
 
 
 @dataclass
@@ -203,18 +205,69 @@ def partition_bytes(
     return np.full(int(max(1, round(p))), total / round(max(1, p))), "bounds"
 
 
+def spec_partition_bytes(
+    fields: Sequence[PartitionFieldSpec], profile: TableProfile, estimator,
+) -> tuple[np.ndarray, str] | None:
+    """Estimated on-disk bytes of each partition of a (possibly multi-field) spec.
+
+    One field: :func:`partition_bytes`. Several: from the sample's *joint* distribution of the
+    transformed values (correlated columns make fewer, larger partitions than the product of
+    their counts); without a sample, the product of the per-field counts, equal-sized.
+    """
+    if len(fields) == 1:
+        f = fields[0]
+        return partition_bytes(f.transform, f.column, profile.types[f.column], profile, estimator)
+    total = float(profile.total_bytes)
+    if isinstance(estimator, SampleSelectivity):
+        arrs = [estimator.sample.columns.get(f.column) for f in fields]
+        if all(a is not None and len(a) for a in arrs):
+            gid = np.zeros(len(arrs[0]), dtype=np.int64)
+            for f, a in zip(fields, arrs):
+                codes, uniq = V.factorize(apply_transform(f.transform, a, profile.types[f.column]))
+                gid = V.factorize((gid * (len(uniq) + 1) + codes).astype(np.float64))[0]
+            counts = np.bincount(gid).astype(np.float64)
+            counts = counts[counts > 0]
+            frac = estimator.sample.fraction
+            if frac < 1.0 and len(counts) >= 0.5 * len(gid):
+                n = int(round(len(counts) / frac))
+                counts = np.full(n, counts.sum() / n)
+            return counts / counts.sum() * total, "sample"
+    n = 1.0
+    for f in fields:
+        p = _count_partitions(f.transform, f.column, profile.types[f.column], profile, estimator)
+        if p is None or p < 1:
+            return None
+        n *= round(p)
+    n = int(max(1, n))
+    return np.full(n, total / n), "bounds"
+
+
+def spec_str(fields: Sequence[PartitionFieldSpec]) -> str:
+    return ", ".join(str(f) for f in fields)
+
+
 @dataclass
 class PartitionCandidate:
-    field: PartitionFieldSpec
-    partitions: float  # estimated number of partitions
+    fields: tuple[PartitionFieldSpec, ...]
+    partitions: float  # estimated number of partitions of the whole spec
     sizing: PartitionSizing | None = None
+    field_partitions: dict[str, float] = field(default_factory=dict)  # str(field) -> count
+
+    @property
+    def key(self) -> str:
+        return spec_str(self.fields)
 
 
 @dataclass
 class PartitionRejection:
-    field: PartitionFieldSpec
+    fields: tuple[PartitionFieldSpec, ...]
     sizing: PartitionSizing
     reason: str
+
+    @property
+    def field(self) -> str:
+        """The rejected spec, e.g. ``hour(event_ts)`` or ``day(event_ts), store_id``."""
+        return spec_str(self.fields)
 
 
 def _count_partitions(
@@ -274,48 +327,76 @@ def partition_candidates(
         return []  # the whole table fits in one healthy file: nothing to partition
     out: list[PartitionCandidate] = []
 
+    def sized(fields: tuple[PartitionFieldSpec, ...]) -> PartitionSizing | None:
+        for f in fields:
+            if not transform_supports(f.transform, profile.types[f.column]):
+                return None
+        est = spec_partition_bytes(fields, profile, estimator)
+        if est is None or len(est[0]) < 2:
+            return None
+        return size_partitions(est[0], target, min_file, est[1])
+
+    def healthy(sizing: PartitionSizing) -> bool:
+        return sizing.partitions <= config.max_partitions and sizing.acceptable(config)
+
+    def why(sizing: PartitionSizing) -> str:
+        if sizing.partitions > config.max_partitions:
+            return f"{sizing.partitions:,.0f} partitions (max {config.max_partitions:,})"
+        return sizing.reason(config)
+
+    def field_count(f: PartitionFieldSpec) -> float:
+        p = _count_partitions(f.transform, f.column, profile.types[f.column], profile, estimator)
+        return float(p) if p else 2.0
+
+    def accept(fields: tuple[PartitionFieldSpec, ...], sizing: PartitionSizing) -> None:
+        out.append(PartitionCandidate(fields, sizing.partitions, sizing,
+                                      {str(f): field_count(f) for f in fields}))
+
     def consider(field: PartitionFieldSpec) -> bool:
-        t = profile.types[field.column]
-        if not transform_supports(field.transform, t):
+        sizing = sized((field,))
+        if sizing is None:
             return False
-        est = partition_bytes(field.transform, field.column, t, profile, estimator)
-        if est is None:
-            return False
-        pbytes, source = est
-        if len(pbytes) < 2:
-            return False
-        sizing = size_partitions(pbytes, target, min_file, source)
-        if sizing.partitions > config.max_partitions or not sizing.acceptable(config):
+        if not healthy(sizing):
             if rejected is not None:
-                why = (f"{sizing.partitions:,.0f} partitions (max {config.max_partitions:,})"
-                       if sizing.partitions > config.max_partitions else sizing.reason(config))
-                rejected.append(PartitionRejection(field, sizing, why))
+                rejected.append(PartitionRejection((field,), sizing, why(sizing)))
             return False
-        out.append(PartitionCandidate(field, sizing.partitions, sizing))
+        accept((field,), sizing)
         return True
 
+    # Per column: the fields healthy on their own, finest first, plus coarser variants to try
+    # when a pair of them is too fine.
+    ladders: dict[str, list[PartitionFieldSpec]] = {}
     for cs in scores[: config.top_single_columns]:
         c = cs.column
         t = profile.types[c]
         col_ops = [o[c] for o in ws.ops if c in o]
         point_share = sum(1 for o in col_ops if o <= POINT_OPS) / max(1, len(col_ops))
+        ok: list[PartitionFieldSpec] = []
         if V.is_temporal(t):
             grains = ["hour", "day", "month", "year"] if V.is_timestamp(t) else ["day", "month", "year"]
-            accepted = 0
             for g in grains:  # finest grain whose files are healthy, plus one coarser
-                if consider(PartitionFieldSpec(c, g)):
-                    accepted += 1
-                    if accepted == 2:
+                f = PartitionFieldSpec(c, g)
+                if consider(f):
+                    ok.append(f)
+                    if len(ok) == 2:
                         break
+            if ok:
+                coarser = grains[grains.index(ok[-1].transform) + 1:]
+                ladders[c] = ok + [PartitionFieldSpec(c, g) for g in coarser]
             continue
         ndv = estimator.distinct(c) if isinstance(estimator, SampleSelectivity) else None
         if ndv is not None and 2 <= ndv <= max_p:
-            if consider(PartitionFieldSpec(c, "identity")):
+            f = PartitionFieldSpec(c, "identity")
+            if consider(f):
+                ladders[c] = [f]
                 continue
         if point_share >= 0.5:
             n = 2 ** int(math.floor(math.log2(max(2.0, min(max_p, config.max_buckets)))))
             while n >= 2 and not consider(PartitionFieldSpec(c, f"bucket[{n}]")):
                 n //= 4  # fewer, larger buckets until files are healthy
+            if n >= 2:
+                ladders[c] = [PartitionFieldSpec(c, f"bucket[{m}]")
+                              for m in (n >> k for k in range(0, 12, 2)) if m >= 2]
         elif isinstance(t, (T.IntegerType, T.LongType)):
             lo, hi = profile.files.lo[c], profile.files.hi[c]
             if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
@@ -323,9 +404,51 @@ def partition_candidates(
                 width = _nice(span * target / profile.total_bytes)
                 for _ in range(3):  # widen until files are healthy
                     if consider(PartitionFieldSpec(c, f"truncate[{width}]")):
+                        ladders[c] = [PartitionFieldSpec(c, f"truncate[{w}]")
+                                      for w in (width, _nice(width * 2.5), _nice(width * 6.25))]
                         break
                     width = _nice(width * 2.5)
+
+    if config.max_partition_fields >= 2:
+        _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected)
     return out
+
+
+def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected) -> None:
+    """Two-field specs from columns that partition well on their own.
+
+    A second field only splits partitions further, so a field that is too fine alone is
+    never paired. For each column pair, walk both ladders from fine to coarse and keep the
+    first healthy combinations (at most ``pairs_per_column_pair``), temporal field first.
+    """
+    cols = [s.column for s in scores if s.column in ladders]
+    made = 0
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            if made >= config.max_multi_field_specs:
+                return
+            first, second = (b, a) if (V.is_temporal(profile.types[b])
+                                      and not V.is_temporal(profile.types[a])) else (a, b)
+            found = 0
+            first_failure = None  # the finest pair that was too fine: reported in explain()
+            for fa in ladders[first]:
+                for fb in ladders[second]:
+                    spec = (fa, fb)
+                    sizing = sized(spec)
+                    if sizing is None:
+                        continue
+                    if healthy(sizing):
+                        accept(spec, sizing)
+                        found += 1
+                        made += 1
+                        break  # coarser second fields only lose pruning
+                    if first_failure is None:
+                        first_failure = (spec, sizing)
+                if found >= config.pairs_per_column_pair:
+                    break
+            if first_failure is not None and rejected is not None:
+                spec, sizing = first_failure
+                rejected.append(PartitionRejection(spec, sizing, why(sizing)))
 
 
 def sort_candidates(scores: list[ColumnScore], config: AdvisorConfig) -> list[SortSpec]:
@@ -347,10 +470,12 @@ def generate_layouts(
     for pc in part_opts:
         sort_opts: list[SortSpec | None] = [None] + list(sorts)
         for s in sort_opts:
-            if pc is not None and s is not None and pc.field.transform == "identity":
-                rest = tuple(c for c in s.columns if c != pc.field.column)
-                s = SortSpec(rest, s.strategy if len(rest) > 1 else "linear") if rest else None
-            layout = Layout((pc.field,) if pc else (), s)
+            if pc is not None and s is not None:
+                fixed = {f.column for f in pc.fields if f.transform == "identity"}
+                rest = tuple(c for c in s.columns if c not in fixed)
+                if rest != s.columns:
+                    s = SortSpec(rest, s.strategy if len(rest) > 1 else "linear") if rest else None
+            layout = Layout(pc.fields if pc else (), s)
             if not layout.is_trivial:
                 layouts.append(layout)
     return unique_layouts(layouts)
@@ -364,6 +489,9 @@ class HeuristicContext:
     ws: WorkloadStats
     files_estimate: float
     partitions: dict[str, float] = field(default_factory=dict)  # str(field) -> count
+    # "partition": join (dynamic) filters prune by partition values only (Spark), so sorting
+    # on a join key earns nothing for that scan. "stats": file statistics prune them too.
+    dynamic_filter_scope: str = "stats"
 
 
 def combined_selectivity(sigmas: Iterable[float]) -> float:
@@ -378,9 +506,11 @@ def heuristic_benefit(layout: Layout, ctx: HeuristicContext) -> float:
     ws = ctx.ws
     nfiles = max(ctx.files_estimate, 1.0)
     total = 0.0
-    for sig, ops, cp, w in zip(ws.sigmas, ws.ops, ws.colprojs, ws.weights):
+    dyn_of = ws.dynamic if len(ws.dynamic) == len(ws.sigmas) else [frozenset()] * len(ws.sigmas)
+    for sig, ops, cp, w, dyn in zip(ws.sigmas, ws.ops, ws.colprojs, ws.weights, dyn_of):
         if not sig:
             continue
+        sortable = (lambda c: c not in dyn) if ctx.dynamic_filter_scope == "partition" else (lambda c: True)
         parts: list[float] = []
         used: set[str] = set()
         for pf in layout.partition:
@@ -393,14 +523,14 @@ def heuristic_benefit(layout: Layout, ctx: HeuristicContext) -> float:
             if s.strategy == "zorder" and len(s.columns) > 1:
                 floor = nfiles ** (-1.0 / len(s.columns))
                 for c in s.columns:
-                    if c in sig and c not in used:
+                    if c in sig and c not in used and sortable(c):
                         parts.append(max(sig[c], floor))
                         used.add(c)
             else:
                 for c in s.columns:
                     if c not in sig:
                         break
-                    if c not in used:
+                    if c not in used and sortable(c):
                         parts.append(sig[c])
                         used.add(c)
                     if not ops[c] <= POINT_OPS:

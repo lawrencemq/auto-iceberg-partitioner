@@ -199,3 +199,45 @@ def test_hash_distribution_and_compaction_control_file_counts(registered, wh):
     compacted = TableProfile.from_table(spark.load_table("sales_dist"))
     assert compacted.num_files <= n_hash
     assert compacted.total_rows == TableProfile.from_table(hashed).total_rows
+
+
+def test_spark_prunes_joins_and_filters_through_a_two_field_spec(registered, wh, dims):
+    """Spark's runtime filters prune by every partition field: a join on the first field and a
+    static filter on the second both skip files, as partition-scope replay predicts."""
+    spark = registered
+    layout = Layout((PartitionFieldSpec("sold_date_sk", "truncate[7]"), PartitionFieldSpec("channel")))
+    t = spark.write_table("sales_mf", wh.batches("backfill"), layout, target_file_bytes=TARGET)
+    prof = TableProfile.from_table(t)
+    assert [str(p) for p in prof.current_layout.partition] == [str(p) for p in layout.partition]
+    sql = [(q.replace("sales", "sales_mf"), w) for q, w in spark_workload(wh, ("date_join", "daily_channel"))]
+    wl = Workload.from_sql(sql, "sales_mf", t.schema(), dialect="spark", dimensions=dims)
+    measured = np.array([spark.scan_metrics(q, "sales_mf").bytes_fraction for q, _ in sql])
+    predicted = replay(wl, prof.files, np.ones(len(wl)), 0.0, "partition").bytes_fraction
+    np.testing.assert_allclose(measured, predicted, atol=1e-9)
+    assert (measured < 0.9).all()
+
+
+def test_advisor_two_field_spec_round_trip_on_spark(registered, wh, dims):
+    """Advisor recommends days(event_date) + channel; Spark runs the DDL and compaction, and
+    Spark-measured pruning matches the prediction."""
+    spark = registered
+    t = spark.write_table("sales_mf_rt", wh.batches("backfill"), None, target_file_bytes=TARGET)
+    prof = TableProfile.from_table(t)
+    cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+    sql = [(q.replace("sales", "sales_mf_rt"), w) for q, w in spark_workload(wh, ("daily_channel",))]
+    rec = Advisor(t, sql, table_name="sales_mf_rt", dialect="spark", now_ms=0, dimensions=dims,
+                  config=cfg).recommend()
+    assert rec.action == CHANGE, rec.explain()
+    assert [str(p) for p in rec.layout.partition] == ["day(event_date)", "channel"], rec.explain()
+
+    stmts = rec.to_sql("spark", spark.qualified("sales_mf_rt"))
+    assert sum("ADD PARTITION FIELD" in s for s in stmts) == 2
+    spark.execute(stmts)
+    spark.compact("sales_mf_rt", rec.layout)
+    after = spark.load_table("sales_mf_rt")
+    applied = TableProfile.from_table(after).current_layout
+    assert [str(p) for p in applied.partition] == ["day(event_date)", "channel"]
+
+    wl = Workload.from_sql(sql, "sales_mf_rt", after.schema(), dialect="spark", dimensions=dims)
+    measured = [spark.scan_metrics(q, "sales_mf_rt").bytes_fraction for q, _ in sql]
+    assert weighted_skipped(wl, measured) == pytest.approx(rec.best.replay.bytes_skipped, abs=0.02)

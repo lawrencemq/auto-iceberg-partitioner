@@ -320,6 +320,7 @@ def simulate_layout(
         files.nulls[c] = np.where(null_count == lengths, real_rows, scaled).astype(np.int64)
     for pf in layout.partition:
         files.partitioned[pf.column] = np.ones(m, dtype=bool)
+        files.partition_transforms[(pf.column, pf.transform)] = np.ones(m, dtype=bool)
         if pf.transform.startswith("bucket["):
             nb = int(pf.transform[len("bucket["):-1])
             vals = pvals[str(pf)][starts] if m else np.zeros(0)

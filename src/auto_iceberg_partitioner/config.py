@@ -34,6 +34,12 @@ class AdvisorConfig:
     scaled-down tables; see :meth:`scaled_to`."""
     max_partitions: int = 10_000
     max_buckets: int = 1024
+    # Multi-field partition specs (e.g. ``day(ts), bucket[16](id)``): up to this many fields.
+    # Pairs are built only from fields that are healthy on their own, then coarsened until
+    # the joint partitions still pass the file-size guardrails. 1 = single-field specs only.
+    max_partition_fields: int = 2
+    max_multi_field_specs: int = 6  # across all column pairs
+    pairs_per_column_pair: int = 2  # finest healthy combinations kept per column pair
 
     # --- thresholds (Stage 4)
     alpha: float = 2.0

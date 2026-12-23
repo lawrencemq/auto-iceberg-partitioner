@@ -16,7 +16,7 @@ import numpy as np
 
 from .metadata import FileSet
 from .model import Predicate
-from .predicates import file_mask
+from .predicates import file_mask, partition_value_mask
 from .workload import Workload
 
 
@@ -73,7 +73,7 @@ def replay(
             m = file_mask(static, files, cache)
             for p in scan.predicates:
                 if p.column in scan.dynamic_columns:
-                    m &= file_mask((p,), files, cache) | ~files.partitioned_on(p.column)
+                    m &= partition_value_mask(p, files)
         else:
             m = file_mask(scan.predicates, files, cache)
         fr[i] = float(m.sum())
