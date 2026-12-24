@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from dataclasses import dataclass, field
@@ -358,19 +359,28 @@ class Advisor:
                 if anchor is not None:
                     to_verify.append(anchor)
 
-        # A multi-field spec must beat each of its fields alone: verify those too, so the
-        # simplicity rule can fall back to one field when the second adds little.
+        # A multi-field spec must beat every smaller spec it contains: verify those too, so the
+        # simplicity rule can fall back to fewer fields when the extra one adds little.
         keys = {c.layout.key for c in to_verify}
+
+        def add(layout: Layout) -> None:
+            if layout.key not in keys:
+                match = next((x for x in cands if x.layout.key == layout.key), None)
+                if match is not None:
+                    to_verify.append(match)
+                    keys.add(layout.key)
+
+        # Partition first: a verified partition+sort is compared with its partition alone.
+        for c in list(to_verify):
+            if c.layout.partition and c.layout.sort is not None:
+                add(Layout(c.layout.partition))
         for c in list(to_verify):
             if len(c.layout.partition) < 2:
                 continue
-            for pf in c.layout.partition:
-                single = Layout((pf,)).key
-                if single not in keys:
-                    match = next((x for x in cands if x.layout.key == single), None)
-                    if match is not None:
-                        to_verify.append(match)
-                        keys.add(single)
+            fields = c.layout.partition
+            for r in range(1, len(fields)):
+                for sub in itertools.combinations(fields, r):  # every smaller spec it contains
+                    add(Layout(sub))
 
         # ---- Stage 5: shadow verification
         verified = bool(verify and sample is not None and sample.num_rows and to_verify)

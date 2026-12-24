@@ -37,8 +37,10 @@ class AdvisorConfig:
     # Multi-field partition specs (e.g. ``day(ts), bucket[16](id)``): up to this many fields.
     # Pairs are built only from fields that are healthy on their own, then coarsened until
     # the joint partitions still pass the file-size guardrails. 1 = single-field specs only.
+    # 3 or more extends each accepted spec by one field at a time; a spec must split its
+    # parent further and beat every smaller spec it contains by the simplicity tolerance.
     max_partition_fields: int = 2
-    max_multi_field_specs: int = 6  # across all column pairs
+    max_multi_field_specs: int = 6  # across all column pairs, and as many again per extra field
     pairs_per_column_pair: int = 2  # finest healthy combinations kept per column pair
 
     # --- thresholds (Stage 4)
