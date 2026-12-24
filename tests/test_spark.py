@@ -318,3 +318,27 @@ def test_nested_fields_on_spark(registered):
     wl2 = Workload.from_sql(q, "events_nested_rt", after.schema(), dialect="spark")
     got = weighted_skipped(wl2, [spark.scan_metrics(s, "events_nested_rt").bytes_fraction for s, _ in q])
     assert got == pytest.approx(rec.best.replay.bytes_skipped, abs=0.03)
+
+
+def test_row_groups_of_spark_files(registered):
+    """Footers of Spark-written files map to Iceberg field ids; replay with them equals
+    pyarrow's own row-group filter on the same files."""
+    from test_row_groups import SQL, data as rg_data
+
+    from auto_iceberg_partitioner.rowgroups import read_row_groups
+
+    spark = registered
+    data = rg_data.__wrapped__()
+    t = spark.write_table("rg_sorted", [data], Layout((), SortSpec(("customer_id",))),
+                          target_file_bytes=400_000,
+                          properties={"write.parquet.row-group-size-bytes": "60000",
+                                      "write.parquet.page-row-limit": "200"})
+    prof = TableProfile.from_table(t)
+    rg = read_row_groups(t, prof.tasks, prof.files, prof.columns)
+    assert rg.read_files == prof.num_files and rg.mean_per_file > 2, rg.mean_per_file
+    sql = [s.replace(" t ", " rg_sorted ") for s in SQL]
+    wl = Workload.from_sql(sql, "rg_sorted", t.schema(), dialect="spark")
+    prof.files.row_groups = rg
+    ours = replay(wl, prof.files, np.ones(len(wl))).bytes_fraction
+    np.testing.assert_allclose(ours, bench.measure_row_groups(t, wl).bytes_fraction, atol=1e-9)
+    assert ours[0] < 0.5 * spark.scan_metrics(sql[0], "rg_sorted").bytes_fraction

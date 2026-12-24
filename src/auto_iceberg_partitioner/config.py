@@ -92,6 +92,18 @@ class AdvisorConfig:
     the table is treated as streaming-style and candidates are simulated at the target size."""
     seed: int = 0
 
+    # --- row groups (pruning inside files)
+    row_group_pruning: bool = False
+    """Credit row-group skipping inside the files that are read: Parquet readers (Spark's
+    Iceberg reader, DuckDB, Trino) skip row groups whose footer statistics rule a filter out.
+    The baseline reads the footers of up to ``max_footer_reads`` files (one ranged read
+    each); shadow files are cut into row groups of the size those footers show. Off by
+    default: the paper's model, and the cheaper one, works at file level."""
+    max_footer_reads: int = 2_000
+    rows_per_row_group: float | None = None
+    """Rows per row group for shadow files. Default: learned from the footers read, or
+    128 MiB (Iceberg's write.parquet.row-group-size-bytes) at the table's bytes per row."""
+
     # --- cost model (Eq. 1), per kind of layout
     file_open_cost: float = 0.02
     """Cost of opening one file, as a fraction of reading one full-size file."""

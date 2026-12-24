@@ -51,6 +51,8 @@ class FileSet:
     # deletes remove. None: no delete files (copy-on-write, or simulated compacted files).
     delete_bytes: np.ndarray | None = None
     deleted_rows: np.ndarray | None = None
+    # Row-group statistics inside the files (``rowgroups.RowGroups``); None: files only.
+    row_groups: Any = None
 
     def partitioned_on(self, column: str) -> np.ndarray:
         got = self.partitioned.get(column)

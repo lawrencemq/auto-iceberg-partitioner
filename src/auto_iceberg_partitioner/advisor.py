@@ -236,6 +236,28 @@ class Advisor:
             short = table_name or (ident[-1] if ident else "table")
             self.workload = Workload.from_sql(workload, short, table.schema(), dialect, dimensions=dimensions)
 
+    @staticmethod
+    def _load_row_groups(prof: TableProfile, wl: Workload, cfg: AdvisorConfig, notes: list[str]) -> float:
+        """Attach the baseline's row-group statistics; return rows per row group for shadow files."""
+        from .rowgroups import DEFAULT_ROW_GROUP_BYTES, read_row_groups
+
+        wanted = [c for c in wl.column_frequency() if c in prof.columns]
+        rg = read_row_groups(prof.table, prof.tasks, prof.files, prof.columns, cfg.max_footer_reads, wanted)
+        prof.files.row_groups = rg
+        if cfg.rows_per_row_group:
+            per = float(cfg.rows_per_row_group)
+        elif rg.read_files:
+            per = rg.rows_per_row_group
+        else:
+            per = DEFAULT_ROW_GROUP_BYTES / max(prof.bytes_per_row, 1e-9)
+        skipped = prof.num_files - rg.read_files
+        notes.append(
+            f"row-group pruning: {len(rg.parent):,} row groups in {rg.read_files:,} footers read "
+            f"(~{rg.mean_per_file:.1f} per file); shadow files use {per:,.0f} rows per row group"
+            + (f"; {skipped:,} smaller files beyond max_footer_reads count at file level" if skipped else "")
+        )
+        return per
+
     def recommend(self, verify: bool = True) -> Recommendation:
         cfg, prof, wl = self.config, self.profile, self.workload
         scope = self.dynamic_filter_scope
@@ -273,6 +295,9 @@ class Advisor:
                     "(metrics mode 'none', or nested fields written by pyiceberg), so a sort on them "
                     "cannot prune until it does; partitioning still can"
                 )
+        rows_per_rg = None
+        if cfg.row_group_pruning and prof.num_files:
+            rows_per_rg = self._load_row_groups(prof, wl, cfg, notes)
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
         baseline = replay(wl, prof.files, colprojs, file_cost, scope)
@@ -389,7 +414,7 @@ class Advisor:
             for c in to_verify:
                 files, info = simulate_layout(
                     sample, c.layout, prof.types, rows_per_file, prof.bytes_per_row,
-                    cfg.min_rows_per_shadow_file,
+                    cfg.min_rows_per_shadow_file, rows_per_rg,
                 )
                 c.replay = replay(wl, files, colprojs, file_cost, scope)
                 c.verified = c.replay.benefit
@@ -403,7 +428,7 @@ class Advisor:
                 )
             if not current.is_trivial:
                 files, _ = simulate_layout(sample, current, prof.types, rows_per_file,
-                                           prof.bytes_per_row, cfg.min_rows_per_shadow_file)
+                                           prof.bytes_per_row, cfg.min_rows_per_shadow_file, rows_per_rg)
                 stats["current_layout_simulated"] = replay(wl, files, colprojs, file_cost, scope).benefit
             if self.feedback is not None:
                 self.feedback.mark_verified(uuid)
