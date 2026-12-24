@@ -252,6 +252,16 @@ class Advisor:
                 f"small files: typical file holds {prof.observed_rows_per_file:,.0f} rows vs "
                 f"{rows_per_file:,.0f} at the target size; candidates are simulated as compacted"
             )
+        dels = getattr(prof, "deletes", None)
+        if dels is not None and dels.files:
+            overhead = prof.files.scan_bytes() / prof.total_bytes - 1 if prof.total_bytes else 0.0
+            notes.append(
+                f"{dels.describe(prof.files.total_rows)}: a full scan reads {overhead:.0%} more "
+                "than the live data. The baseline counts this overhead; a rewrite (any layout, "
+                "including the current one) removes it"
+                + (". Equality deletes are matched by partition only, and deleted rows are not "
+                   "removed from the sample" if dels.equality_files else "")
+            )
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
         baseline = replay(wl, prof.files, colprojs, file_cost, scope)
@@ -260,6 +270,7 @@ class Advisor:
             "files": prof.num_files,
             "bytes": prof.total_bytes,
             "rows": prof.total_rows,
+            "delete_files": dels.files if dels is not None else 0,
             "scans": len(wl),
             "rows_per_file": rows_per_file,
         }

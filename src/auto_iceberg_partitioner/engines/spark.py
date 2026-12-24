@@ -159,12 +159,16 @@ class SparkEngine(Engine):
         target_file_bytes: int | None = None,
         compact: bool = True,
         distribution_mode: str = "hash",
+        properties: dict[str, str] | None = None,
     ):
+        """Create ``name`` with ``layout`` and append ``data``. ``properties`` are extra table
+        properties, e.g. ``{"write.delete.mode": "merge-on-read"}``."""
         batches = [data] if isinstance(data, pa.Table) else list(data)
         full = self.qualified(name)
         props = {"format-version": "2", "write.distribution-mode": distribution_mode}
         if target_file_bytes:
             props["write.target-file-size-bytes"] = str(int(target_file_bytes))
+        props.update(properties or {})
         tbl = ", ".join(f"'{k}'='{v}'" for k, v in props.items())
         first = self._view(f"{name}_0", batches[0])
         self.spark.sql(f"DROP TABLE IF EXISTS {full}")

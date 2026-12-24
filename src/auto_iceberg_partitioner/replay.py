@@ -61,8 +61,11 @@ def replay(
     only on partition source columns).
     """
     n = len(workload)
-    total_bytes = files.total_bytes
-    bf = np.ones(n)
+    # Fractions are of the table's live data: what a compacted table holds. Merge-on-read
+    # tables also read delete files with every data file, so their fractions can exceed 1.
+    total_bytes = files.live_bytes
+    full = files.scan_bytes() / total_bytes if total_bytes > 0 else 1.0
+    bf = np.full(n, full)
     fr = np.full(n, float(len(files)))
     cache: dict[Predicate, np.ndarray] = {}
     for i, scan in enumerate(workload.scans):
@@ -77,7 +80,7 @@ def replay(
         else:
             m = file_mask(scan.predicates, files, cache)
         fr[i] = float(m.sum())
-        bf[i] = float(files.bytes[m].sum() / total_bytes) if total_bytes > 0 else 1.0
+        bf[i] = files.scan_bytes(m) / total_bytes if total_bytes > 0 else 1.0
     overhead = fr * file_cost_bytes / total_bytes if total_bytes > 0 else np.zeros(n)
     saved = colprojs * (1.0 - bf) - overhead
     weights = np.array([s.weight for s in workload.scans], dtype=np.float64)

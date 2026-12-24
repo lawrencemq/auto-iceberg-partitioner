@@ -241,3 +241,44 @@ def test_advisor_two_field_spec_round_trip_on_spark(registered, wh, dims):
     wl = Workload.from_sql(sql, "sales_mf_rt", after.schema(), dialect="spark", dimensions=dims)
     measured = [spark.scan_metrics(q, "sales_mf_rt").bytes_fraction for q, _ in sql]
     assert weighted_skipped(wl, measured) == pytest.approx(rec.best.replay.bytes_skipped, abs=0.02)
+
+
+MOR = {"write.delete.mode": "merge-on-read", "write.update.mode": "merge-on-read"}
+
+
+def test_merge_on_read_delete_files_are_profiled(registered, wh, dims):
+    """Spark writes positional delete files; the profile counts them, live rows match Spark,
+    the sample drops deleted rows, and the baseline pays for reading the deletes."""
+    from auto_iceberg_partitioner.simulate import Sample
+
+    spark = registered
+    full = spark.qualified("sales_mor")
+    spark.write_table("sales_mor", wh.batches("backfill"), None, target_file_bytes=TARGET, properties=MOR)
+    spark.spark.sql(f"DELETE FROM {full} WHERE channel = 'phone'")
+    spark.spark.sql(f"DELETE FROM {full} WHERE store_id <= 5")
+    t = spark.load_table("sales_mor")
+    prof = TableProfile.from_table(t)
+
+    n_delete_files = spark.spark.sql(f"SELECT count(*) FROM {full}.delete_files").collect()[0][0]
+    live = spark.spark.sql(f"SELECT count(*) FROM {full}").collect()[0][0]
+    assert n_delete_files > 0
+    assert prof.deletes.position_files == n_delete_files
+    assert prof.total_rows == pytest.approx(live)
+    assert prof.files.total_rows == wh.sales.num_rows  # data files still hold every row
+    assert prof.total_bytes < prof.files.total_bytes  # live bytes exclude deleted rows
+
+    sample = Sample.from_table(prof, ["event_ts", "channel", "store_id"], float("inf"), 10**9)
+    assert sample.num_rows == live
+    assert "phone" not in set(sample.columns["channel"].tolist())
+
+    sql = spark_workload(wh, ("daily_channel",))
+    wl = Workload.from_sql(sql, "sales_mor", t.schema(), dialect="spark")
+    base = replay(wl, prof.files, np.ones(len(wl)))
+    clean = replay(wl, TableProfile.from_table(
+        spark.write_table("sales_cow", wh.batches("backfill"), None, target_file_bytes=TARGET)).files,
+        np.ones(len(wl)))
+    assert (base.bytes_fraction > clean.bytes_fraction).all()  # deletes cost every scan
+
+    cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+    rec = Advisor(t, sql, table_name="sales_mor", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert any("merge-on-read" in n and "delete files" in n for n in rec.notes), rec.explain()
