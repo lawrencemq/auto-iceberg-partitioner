@@ -397,6 +397,26 @@ def partition_candidates(
             if n >= 2:
                 ladders[c] = [PartitionFieldSpec(c, f"bucket[{m}]")
                               for m in (n >> k for k in range(0, 12, 2)) if m >= 2]
+        elif isinstance(t, T.StringType):
+            # truncate[L]: partitions by prefix, for LIKE 'p%' and range filters. Finest healthy
+            # prefix length wins; each shorter one is a coarser fallback for pairing.
+            lengths = [8, 6, 4, 3, 2, 1]
+            for k, L in enumerate(lengths):
+                if consider(PartitionFieldSpec(c, f"truncate[{L}]")):
+                    ladders[c] = [PartitionFieldSpec(c, f"truncate[{m}]") for m in lengths[k:]]
+                    break
+        elif isinstance(t, T.DecimalType):
+            # truncate[w] on the unscaled value (Iceberg's definition): width ~ one target file.
+            lo, hi = profile.files.lo[c], profile.files.hi[c]
+            if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
+                span = float(hi[np.isfinite(hi)].max() - lo[np.isfinite(lo)].min())
+                unscaled = _nice(span * target / profile.total_bytes * 10**t.scale)
+                for _ in range(3):
+                    if consider(PartitionFieldSpec(c, f"truncate[{unscaled}]")):
+                        ladders[c] = [PartitionFieldSpec(c, f"truncate[{w}]")
+                                      for w in (unscaled, _nice(unscaled * 2.5), _nice(unscaled * 6.25))]
+                        break
+                    unscaled = _nice(unscaled * 2.5)
         elif isinstance(t, (T.IntegerType, T.LongType)):
             lo, hi = profile.files.lo[c], profile.files.hi[c]
             if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
