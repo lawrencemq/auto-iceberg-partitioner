@@ -23,7 +23,7 @@ Datasets:
 
 | scenario | advisor | current | expert key | **recommended** | predicted | files |
 |---|---|---:|---:|---:|---:|---:|
-| TPC-H lineitem | `partition by [month(l_shipdate)] sort by [l_shipmode, l_receiptdate]` | 0.0% | 29.0% | **33.1%** | 33.1% | 446 → 477 |
+| TPC-H lineitem | `partition by [month(l_shipdate), l_shipmode]` | 0.0% | 29.0% | **33.6%** | 33.6% | 446 → 587 |
 | TPC-H orders | `partition by [month(o_orderdate)]` | 0.0% | 37.0% | **36.6%** | 36.6% | 450 → 475 |
 | Retail, backfill | `partition by [day(event_ts)]` | 0.1% | 90.0% | **90.1%** | 90.1% | 215 → 240 |
 | Retail, nightly batch | KEEP (already time-clustered) | 90.1% | 90.0% | **90.1%** | 90.1% | 240 |
@@ -41,11 +41,13 @@ What this shows:
   - On orders and the retail tables a partition alone (`month(o_orderdate)`,
     `day(event_ts)`) matches the expert's sort, to within 0.4 points, and costs far less to
     maintain: writers route rows, compaction only bin-packs.
-  - On lineitem the advisor adds a sort, because it earns its cost: 33.1% skipped vs 29.0%
-    for the expert key and 28.9% for `month(l_shipdate)` alone. A z-order candidate measured
-    33.3%, but it is costlier to maintain and not 10% better net, so the cheaper linear
-    sort wins.
-  - Partitions stay healthy: file counts barely change (446 → 477, 215 → 240), because
+  - On lineitem a second partition field does the work a sort used to: `month(l_shipdate),
+    l_shipmode` skips 33.6%, against 29.0% for the expert key and 28.9% for
+    `month(l_shipdate)` alone. It beats the earlier recommendation, the month partition plus
+    a `l_shipmode, l_receiptdate` sort (33.1%), and needs no sort to maintain. See
+    [Partition specs](partitioning.md).
+  - Partitions stay healthy: file counts stay within the file-size rules (446 → 587 with
+    seven ship modes per month, 215 → 240), because
     grains that would shred files, such as `hour(event_ts)`, are rejected by
     the file-size check.
 - **It knows when to do nothing.** The nightly-batch table is already time-clustered by its
@@ -86,7 +88,7 @@ The warehouse covers uuid buckets, decimal truncation and hour partitions of `ti
 ![Verifier accuracy vs. sample size](img/sample_fraction.png)
 
 Accuracy depends on how many sampled rows land in each shadow file, more than on the sampled
-fraction. At SF1 even a 1% file sample predicts nearly perfectly, with R² of 0.9997. At SF0.1
+fraction. At SF1 even a 1% file sample predicts nearly perfectly, with R² of 0.9996. At SF0.1
 the same 1% leaves too few rows per shadow file: R² falls to 0.964 at 1% and 0.991 at 2%, and
 recovers to ≥ 0.999 from 5% up. The advisor flags this case in its notes
 (`low_density`), and the default `sample_bytes` (20 GiB) keeps real tables far from it.

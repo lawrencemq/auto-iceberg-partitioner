@@ -64,6 +64,52 @@ def predicate_file_mask(p: Predicate, files: FileSet) -> np.ndarray:
     return m
 
 
+def partition_value_mask(p: Predicate, files: FileSet) -> np.ndarray:
+    """Files whose *partition values* may match ``p`` (how Spark's runtime filters prune).
+
+    A file partitioned by ``transform(column)`` is tested on its partition value alone, not on
+    its min/max: ``day(ts)`` admits the whole day, ``truncate[7](k)`` the whole width-7 range.
+    For order-preserving transforms the partition value is ``transform(min)``; bucket fields
+    are tested on the bucket ids of ``in``/``eq`` values. Files not partitioned on the column
+    cannot be pruned (all True). Several fields on the column must all admit the file.
+    """
+    from .transforms import apply_transform, parse_transform
+
+    n = len(files)
+    t = files.types.get(p.column)
+    fields = [(tr, mask) for (col, tr), mask in files.partition_transforms.items() if col == p.column]
+    if t is None or not fields or p.op not in ("eq", "in", "between") or any(v is None for v in p.values):
+        # unknown transforms: fall back to statistics on the partitioned files
+        return predicate_file_mask(p, files) | ~files.partitioned_on(p.column)
+    out = np.ones(n, dtype=bool)
+    lo = files.lo.get(p.column)
+    for tr, on in fields:
+        name, param = parse_transform(tr)
+        if name == "bucket":
+            if p.op == "between":
+                continue
+            ids = files.buckets.get((p.column, param))
+            if ids is None:
+                continue
+            allowed = bucket_ids(p.values, param, t)
+            out &= ~on | (ids < 0) | np.isin(ids, allowed)
+            continue
+        if lo is None or (lo.dtype == object and name not in ("identity", "truncate")):
+            continue
+        known = np.ones(n, dtype=bool) if lo.dtype == object else np.isfinite(lo.astype(np.float64))
+        safe = lo if lo.dtype == object else np.where(known, lo, 0.0)
+        pv = apply_transform(tr, safe, t)  # the file's partition value (constant within the file)
+        if p.op == "between":
+            a, b = apply_transform(tr, np.asarray(p.values[:1], dtype=lo.dtype), t)[0], \
+                apply_transform(tr, np.asarray(p.values[1:2], dtype=lo.dtype), t)[0]
+            hit = (pv >= a) & (pv <= b)
+        else:
+            keys = apply_transform(tr, np.asarray(p.values, dtype=lo.dtype), t)
+            hit = np.isin(pv, keys)
+        out &= ~on | ~known | np.asarray(hit, dtype=bool)
+    return out
+
+
 def _in_mask(lo: np.ndarray, hi: np.ndarray, vals: tuple) -> np.ndarray:
     if lo.dtype != object and len(vals) > 16:
         v = np.sort(np.asarray(vals, dtype=np.float64))

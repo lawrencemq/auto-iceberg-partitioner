@@ -29,7 +29,7 @@ Advisor(table, queries, *, table_name=None, dialect=None, config=None,
   `sort`, `zorder`);
 - `explain()`: the evidence, as text;
 - `to_sql("spark" | "trino", table)`: the DDL to apply it;
-- `partition_only`, `partition_sizing` and `rejected_partitions`: the partition-first and
+- `partition_only`, `partition_sizing`, `partition_specs` and `rejected_partitions`: the partition-first and
   file-size details.
 
 ## `AdvisorConfig`
@@ -43,6 +43,8 @@ Advisor(table, queries, *, table_name=None, dialect=None, config=None,
 | `layout_preference_margin` | how much better (net) a costlier kind must be to win (10%) |
 | `min_file_bytes`, `max_file_bytes` | healthy file size range (128–512 MiB) |
 | `min_healthy_bytes_share`, `max_small_file_share` | the file-size check on partition specs (85%, 50%) |
+| `max_partition_fields` | fields per partition spec (2; 1 turns two-field specs off) |
+| `max_multi_field_specs`, `pairs_per_column_pair` | how many two-field specs are considered (6, 2 per column pair) |
 | `window_days` | the window for write intensity and query weights |
 | `dynamic_filter_scope` | what join filters can prune: `partition`, `stats`, or `auto` (from the dialect) |
 

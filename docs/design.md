@@ -126,7 +126,7 @@ Everything is checked against independent ground truth:
 
 - Real-world workloads: replayed production query logs (the retail warehouse is synthetic).
 - Query latency via DuckDB's iceberg extension, beyond pruning counts.
-- Multi-field partition specs; nested columns; delete files.
+- Partition specs of three or more fields; nested columns; delete files.
 - Ingesting Iceberg `ScanReport` metrics as telemetry, and observed pruning for Eq. 3.
 - Calibrating the cost constants on Spark and Trino.
 - Running the Trino engine in CI (it is written against the client API but untested here).
