@@ -119,3 +119,29 @@ def test_row_groups_change_the_benefit_not_the_file_count(catalog, data):
                  config=AdvisorConfig.scaled_to(kw["file_bytes"], row_group_pruning=True)).recommend()
     assert on.baseline.bytes_skipped > off.baseline.bytes_skipped
     np.testing.assert_array_equal(on.baseline.files_read, off.baseline.files_read)
+
+
+@pytest.mark.parametrize("layout", [None, Layout((), SortSpec(("customer_id",)))], ids=["ingestion", "sorted"])
+def test_row_group_counts_match_duckdb(tmp_path, data, layout):
+    """DuckDB's own Parquet reader over iceberg_scan: the row groups it scans are the ones
+    the footer model keeps."""
+    pytest.importorskip("duckdb")
+    from auto_iceberg_partitioner.engines.duckdb import DuckDBEngine
+    from auto_iceberg_partitioner.predicates import file_mask
+
+    with DuckDBEngine(str(tmp_path)) as eng:
+        try:
+            import duckdb
+
+            duckdb.connect().execute("INSTALL iceberg; LOAD iceberg")
+        except Exception as e:  # offline: no extension
+            pytest.skip(f"duckdb iceberg extension unavailable: {e}")
+        t = bench.write_table(eng.catalog, eng.qualified("t"), [data], layout, rows_per_file=ROWS_PER_FILE,
+                              rows_per_row_group=ROWS_PER_RG)
+        prof = TableProfile.from_table(t)
+        rg = read_row_groups(t, prof.tasks, prof.files, prof.columns)
+        wl = Workload.from_sql(SQL, "t", t.schema(), dialect="duckdb")
+        for sql, scan in zip(SQL, wl.scans):
+            got, _ = eng.row_groups_scanned(sql, "t")
+            ours = int((file_mask(scan.predicates, rg.stats) & file_mask(scan.predicates, prof.files)[rg.parent]).sum())
+            assert got == ours, sql

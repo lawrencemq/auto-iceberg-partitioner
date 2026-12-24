@@ -342,3 +342,37 @@ def test_row_groups_of_spark_files(registered):
     ours = replay(wl, prof.files, np.ones(len(wl))).bytes_fraction
     np.testing.assert_allclose(ours, bench.measure_row_groups(t, wl).bytes_fraction, atol=1e-9)
     assert ours[0] < 0.5 * spark.scan_metrics(sql[0], "rg_sorted").bytes_fraction
+
+
+def test_latency_and_calibration_on_spark(registered):
+    """The timing helpers run end to end on Spark: a rewritten copy reads what the advisor
+    predicted, and calibration yields positive cost factors that plug into AdvisorConfig."""
+    from test_row_groups import SQL, data as rg_data
+
+    from auto_iceberg_partitioner.latency import calibrate, compare_latency
+
+    spark = registered
+    data = rg_data.__wrapped__()
+    spark.write_table("lat", [data], None, target_file_bytes=400_000)
+    base = spark.load_table("lat")
+    prof = TableProfile.from_table(base)
+    cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+    sql = [s.replace(" t ", " lat ") for s in SQL]
+    rec = Advisor(base, sql, table_name="lat", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert rec.action == CHANGE, rec.explain()
+    cmp = compare_latency(spark, "lat", rec.layout, sql, repeats=1, warmup=1, recommendation=rec)
+    assert len(cmp.before) == len(cmp.after) == len(sql)
+    assert all(t.seconds > 0 for t in cmp.before + cmp.after)
+    # the workload total, what the advisor optimizes (Spark's file splits vary run to run)
+    assert cmp.measured_bytes_fraction.mean() == pytest.approx(cmp.predicted_bytes_fraction.mean(), abs=0.04)
+    assert "| **workload** |" in cmp.table()
+    assert TableProfile.from_table(spark.load_table("lat")).current_layout.is_trivial  # original untouched
+
+    cal = calibrate(spark, "lat", [Layout((PartitionFieldSpec("ts", "month"),)),
+                                   Layout((), SortSpec(("customer_id",)))],
+                    repeats=1, small_files=40)
+    assert set(cal.factors) == {"partition_cost_factor", "sort_cost_factor", "file_open_cost"}
+    assert all(v >= 0 for v in cal.factors.values()) and cal.scan_seconds > 0
+    tuned = cal.apply(cfg)
+    assert tuned.sort_cost_factor == cal.factors["sort_cost_factor"] and tuned.file_size_scale == cfg.file_size_scale
+    assert "full scan" in cal.describe()

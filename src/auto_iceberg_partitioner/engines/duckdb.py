@@ -42,6 +42,8 @@ class DuckDBEngine(Engine):
 
     def register(self, name: str, data: pa.Table) -> None:
         self.con.register(name, data)
+        if getattr(self, "_ice", None) is not None:
+            self._ice.register(name, data)
         self.dimensions[name.lower()] = Dimension.from_arrow(name, data)
 
     def write_table(
@@ -89,5 +91,39 @@ class DuckDBEngine(Engine):
         n = len(wl)
         return ScanMetrics(read, len(files) * n - read, float(truth.bytes_fraction.sum() * total), total * n)
 
+    def run_query(self, sql: str, table: str) -> None:
+        """Time against the Iceberg files themselves: ``table`` becomes a view over DuckDB's
+        ``iceberg_scan`` of its current metadata (manifest, file and row-group pruning by
+        DuckDB), in a connection of its own; dimension tables stay registered Arrow data."""
+        self._iceberg_con(table).execute(sql).fetchall()
+
+    def full_scan(self, name: str) -> None:
+        self._iceberg_con(name).execute(f"SELECT * FROM {name}").fetch_arrow_table()
+
+    def _iceberg_con(self, table: str):
+        import duckdb
+
+        if getattr(self, "_ice", None) is None:
+            self._ice = duckdb.connect()
+            self._ice.execute("INSTALL iceberg; LOAD iceberg")
+            for name in self.dimensions:
+                self._ice.register(name, self.con.execute(f"SELECT * FROM {name}").fetch_arrow_table())
+        loc = self.load_table(table).metadata_location
+        self._ice.execute(f"CREATE OR REPLACE VIEW {table} AS SELECT * FROM iceberg_scan('{loc}')")
+        return self._ice
+
+    def row_groups_scanned(self, sql: str, table: str) -> tuple[int, int]:
+        """(row groups read, row groups in the files planned) of DuckDB's Parquet scan of
+        ``table``, from ``EXPLAIN ANALYZE``; summed over the plan's scans."""
+        import re
+
+        plan = "\n".join(r[1] for r in self._iceberg_con(table).execute(f"EXPLAIN ANALYZE {sql}").fetchall())
+        found = re.findall(r"Row Groups Scanned:\s*([\d,]+)\s*/\s*([\d,]+)", plan)
+        if not found:
+            raise RuntimeError("no row-group counts in DuckDB's plan")
+        return (sum(int(a.replace(",", "")) for a, _ in found), sum(int(b.replace(",", "")) for _, b in found))
+
     def close(self) -> None:
+        if getattr(self, "_ice", None) is not None:
+            self._ice.close()
         self.con.close()

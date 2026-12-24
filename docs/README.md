@@ -9,6 +9,8 @@
   taught the model about joins.
 - [Outcomes](outcomes.md): results on TPC-H and a synthetic retail warehouse, measured on
   physically rewritten tables.
+- [Latency and cost](latency.md): row-group pruning, wall-clock time before and after, and
+  measuring the cost factors on your engine.
 - [The math](math.md): benefit, cost, hysteresis, partition-first and file-size rules.
 - [Testing](testing.md): how every prediction is checked against ground truth.
 - [Design](design.md): mapping from the AutoLiquid paper to Iceberg, module map,

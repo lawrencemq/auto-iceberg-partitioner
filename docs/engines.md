@@ -22,6 +22,11 @@ with SparkEngine("/tmp/warehouse") as spark:            # local[2], Hadoop catal
     print(spark.scan_metrics("SELECT ... FROM sales WHERE ...", "sales"))
 ```
 
+Engines can also time queries (`run_query`, `full_scan`) and copy tables (`copy_table`, Spark),
+which [Latency and cost](latency.md) uses to compare wall-clock time before and after a
+layout change and to calibrate the cost factors. `DuckDBEngine.row_groups_scanned` reports the
+row groups DuckDB's Parquet reader reads over `iceberg_scan`, a check on the row-group model.
+
 **What Spark taught the model.** Results from `experiments/spark_engine.py`
 ([full results](../experiments/results/spark.md)), on 500k retail sales rows written by Spark:
 
