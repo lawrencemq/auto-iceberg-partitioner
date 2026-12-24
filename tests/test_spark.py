@@ -282,3 +282,39 @@ def test_merge_on_read_delete_files_are_profiled(registered, wh, dims):
     cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
     rec = Advisor(t, sql, table_name="sales_mor", dialect="spark", now_ms=0, config=cfg).recommend()
     assert any("merge-on-read" in n and "delete files" in n for n in rec.notes), rec.explain()
+
+
+def test_nested_fields_on_spark(registered):
+    """Spark records min/max for struct children, so a sort on ``payload.user_id`` prunes;
+    the advisor's DDL on a nested field runs, and Spark-measured pruning matches replay."""
+    from test_nested import events
+
+    spark = registered
+    data = events()
+    layout = Layout((PartitionFieldSpec("payload.ts", "day"),), SortSpec(("payload.user_id",)))
+    t = spark.write_table("events_nested", [data], layout, target_file_bytes=8_000)
+    prof = TableProfile.from_table(t)
+    assert [str(p) for p in prof.current_layout.partition] == ["day(payload.ts)"]
+    assert np.isfinite(prof.files.lo["payload.user_id"]).all()  # Spark writes nested stats
+    sql = ["SELECT count(*) FROM events_nested WHERE payload.user_id BETWEEN 100 AND 140",
+           "SELECT count(*) FROM events_nested WHERE payload.ts >= TIMESTAMP '2026-01-20 00:00:00'"]
+    wl = Workload.from_sql(sql, "events_nested", t.schema(), dialect="spark")
+    measured = np.array([spark.scan_metrics(q, "events_nested").bytes_fraction for q in sql])
+    np.testing.assert_allclose(measured, replay(wl, prof.files, np.ones(2)).bytes_fraction, atol=1e-9)
+    assert measured[0] < 0.5 and measured[1] < 0.7, measured  # the nested sort and partition both prune
+
+    base = spark.write_table("events_nested_rt", [data], None, target_file_bytes=40_000)
+    bprof = TableProfile.from_table(base)
+    cfg = AdvisorConfig.scaled_to(bprof.full_file_bytes(bprof.rows_per_file()))
+    q = [(s.replace("events_nested", "events_nested_rt"), 1.0) for s in sql]
+    rec = Advisor(base, q, table_name="events_nested_rt", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert rec.action == CHANGE, rec.explain()
+    assert all(c.startswith("payload.") for c in rec.layout.columns), rec.explain()
+    spark.execute(rec.to_sql("spark", spark.qualified("events_nested_rt")))
+    spark.compact("events_nested_rt", rec.layout)
+    after = spark.load_table("events_nested_rt")
+    assert [str(p) for p in TableProfile.from_table(after).current_layout.partition] == \
+        [str(p) for p in rec.layout.partition]
+    wl2 = Workload.from_sql(q, "events_nested_rt", after.schema(), dialect="spark")
+    got = weighted_skipped(wl2, [spark.scan_metrics(s, "events_nested_rt").bytes_fraction for s, _ in q])
+    assert got == pytest.approx(rec.best.replay.bytes_skipped, abs=0.03)

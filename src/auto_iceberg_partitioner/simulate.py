@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Sequence
 
 import numpy as np
+import pyarrow as pa
 from pyiceberg import types as T
 from pyiceberg.expressions import AlwaysTrue
 
@@ -76,6 +77,8 @@ class Sample:
         schema = table.schema()
         proj = schema.select(*[schema.find_column_name(profile.columns[c].field_id) for c in cols])
         arrow = ArrowScan(table.metadata, table.io, proj, AlwaysTrue()).to_table(chosen)
+        while any(pa.types.is_struct(f.type) for f in arrow.schema):
+            arrow = arrow.flatten()  # struct children become "payload.user_id" columns
         nrows = arrow.num_rows
         counts = np.array([t.file.record_count for t in chosen], dtype=np.int64)
         extreme = set(_extreme_files(profile, cols)) if include_extremes else set()

@@ -163,6 +163,19 @@ def _iceberg_schema(data: pa.Table):
     return Catalog._convert_schema_if_needed(data.schema)
 
 
+def column_at(data: pa.Table, path: str) -> pa.ChunkedArray:
+    """A column by lower-case dotted path, reaching into struct children."""
+    import pyarrow.compute as pc
+
+    parts = path.split(".")
+    top = next(n for n in data.column_names if n.lower() == parts[0])
+    col = data.column(top)
+    for part in parts[1:]:
+        names = [col.type.field(i).name for i in range(col.type.num_fields)]
+        col = pc.struct_field(col, [next(i for i, n in enumerate(names) if n.lower() == part)])
+    return col
+
+
 def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = None) -> pa.Table:
     """Order rows as a writer for ``layout`` would. Linear sorts go through DuckDB ORDER BY
     (independent of this library); z-order uses the library's z-order key."""
@@ -178,16 +191,16 @@ def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = No
         try:
             # DuckDB computes the order only; rows are taken from the original Arrow data so
             # types DuckDB would convert on the way back (e.g. arrow.uuid) are preserved.
-            keys = data.select(list(s.columns)).append_column(
-                "_aip_row", pa.array(np.arange(data.num_rows, dtype=np.int64)))
+            keys = pa.table({f"k{i}": column_at(data, c) for i, c in enumerate(s.columns)})
+            keys = keys.append_column("_aip_row", pa.array(np.arange(data.num_rows, dtype=np.int64)))
             cur.register("_aip_src", keys)
-            cols = ", ".join(f'"{c}" NULLS LAST' for c in s.columns)
+            cols = ", ".join(f'"k{i}" NULLS LAST' for i in range(len(s.columns)))
             order = _fetch(cur.execute(f"SELECT _aip_row FROM _aip_src ORDER BY {cols}, _aip_row"))
         finally:
             cur.close()
         return data.take(order.column(0))
     types = column_types(_iceberg_schema(data))
-    cols = {c: V.encode_array(data.column(c), types[c]) for c in s.columns}
+    cols = {c: V.encode_array(column_at(data, c), types[c]) for c in s.columns}
     order = layout_order(Layout((), s), cols, types)[0]
     return data.take(pa.array(order))
 
@@ -228,7 +241,7 @@ def write_table(
             src = schema.find_field(pf.column)
             name, _ = parse_transform(pf.transform)
             fields.append(PartitionField(src.field_id, 1000 + i, _iceberg_transform(pf.transform),
-                                         f"{pf.column}_{name}"))
+                                         f"{pf.column.replace('.', '_')}_{name}"))
         spec = PartitionSpec(*fields)
     if layout is not None and layout.sort is not None and (
         layout.sort.strategy == "linear" or len(layout.sort.columns) == 1

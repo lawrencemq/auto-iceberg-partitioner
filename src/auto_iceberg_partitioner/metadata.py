@@ -136,8 +136,8 @@ class TableProfile:
     def from_table(cls, table: Any) -> "TableProfile":
         schema = table.schema()
         columns = {
-            f.name.lower(): ColumnInfo(f.name.lower(), f.field_id, f.field_type, V.kind_of(f.field_type))
-            for f in schema.fields
+            name: ColumnInfo(name, f.field_id, f.field_type, V.kind_of(f.field_type))
+            for name, f in V.leaf_fields(schema.fields)
             if V.kind_of(f.field_type) != V.UNSUPPORTED
         }
         types = {c.name: c.type for c in columns.values()}

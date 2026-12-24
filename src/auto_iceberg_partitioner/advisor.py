@@ -262,6 +262,16 @@ class Advisor:
                 + (". Equality deletes are matched by partition only, and deleted rows are not "
                    "removed from the sample" if dels.equality_files else "")
             )
+        if prof.num_files:
+            blind = [c for c in sorted(wl.column_frequency()) if c in prof.columns
+                     and prof.files.lo[c].dtype != object and not np.isfinite(prof.files.lo[c]).any()
+                     and not prof.files.partitioned_on(c).any()]
+            if blind:
+                notes.append(
+                    f"no file statistics for {', '.join(blind)}: the writer did not record min/max "
+                    "(metrics mode 'none', or nested fields written by pyiceberg), so a sort on them "
+                    "cannot prune until it does; partitioning still can"
+                )
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
         baseline = replay(wl, prof.files, colprojs, file_cost, scope)

@@ -488,7 +488,9 @@ def sort_candidates(scores: list[ColumnScore], config: AdvisorConfig) -> list[So
     for r in range(1, min(config.max_key_columns, len(cols)) + 1):
         for combo in itertools.combinations(cols, r):  # keeps benefit order
             out.append(SortSpec(combo, "linear"))
-            if r > 1 and config.include_zorder:
+            # Iceberg's z-order rewrite cannot address struct fields (Spark fails with
+            # FIELD_NOT_FOUND), so nested columns get linear sorts only.
+            if r > 1 and config.include_zorder and not any("." in c for c in combo):
                 out.append(SortSpec(combo, "zorder"))
     return out
 
