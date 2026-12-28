@@ -46,7 +46,7 @@ bench = [
 
 # PySpark + Iceberg engine (the primary engine); needs Java 17+.
 spark = [
-    "pyspark>=3.4,<4.2",  # Iceberg publishes Spark runtimes up to 4.1
+    "pyspark>=3.4,<4.4",  # Iceberg publishes Spark runtimes up to 4.1
 ]
 # Client for an existing Trino server with an Iceberg catalog.
 trino = [
