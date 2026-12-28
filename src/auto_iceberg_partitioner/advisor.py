@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from dataclasses import dataclass, field
@@ -235,6 +236,28 @@ class Advisor:
             short = table_name or (ident[-1] if ident else "table")
             self.workload = Workload.from_sql(workload, short, table.schema(), dialect, dimensions=dimensions)
 
+    @staticmethod
+    def _load_row_groups(prof: TableProfile, wl: Workload, cfg: AdvisorConfig, notes: list[str]) -> float:
+        """Attach the baseline's row-group statistics; return rows per row group for shadow files."""
+        from .rowgroups import DEFAULT_ROW_GROUP_BYTES, read_row_groups
+
+        wanted = [c for c in wl.column_frequency() if c in prof.columns]
+        rg = read_row_groups(prof.table, prof.tasks, prof.files, prof.columns, cfg.max_footer_reads, wanted)
+        prof.files.row_groups = rg
+        if cfg.rows_per_row_group:
+            per = float(cfg.rows_per_row_group)
+        elif rg.read_files:
+            per = rg.rows_per_row_group
+        else:
+            per = DEFAULT_ROW_GROUP_BYTES / max(prof.bytes_per_row, 1e-9)
+        skipped = prof.num_files - rg.read_files
+        notes.append(
+            f"row-group pruning: {len(rg.parent):,} row groups in {rg.read_files:,} footers read "
+            f"(~{rg.mean_per_file:.1f} per file); shadow files use {per:,.0f} rows per row group"
+            + (f"; {skipped:,} smaller files beyond max_footer_reads count at file level" if skipped else "")
+        )
+        return per
+
     def recommend(self, verify: bool = True) -> Recommendation:
         cfg, prof, wl = self.config, self.profile, self.workload
         scope = self.dynamic_filter_scope
@@ -252,6 +275,29 @@ class Advisor:
                 f"small files: typical file holds {prof.observed_rows_per_file:,.0f} rows vs "
                 f"{rows_per_file:,.0f} at the target size; candidates are simulated as compacted"
             )
+        dels = getattr(prof, "deletes", None)
+        if dels is not None and dels.files:
+            overhead = prof.files.scan_bytes() / prof.total_bytes - 1 if prof.total_bytes else 0.0
+            notes.append(
+                f"{dels.describe(prof.files.total_rows)}: a full scan reads {overhead:.0%} more "
+                "than the live data. The baseline counts this overhead; a rewrite (any layout, "
+                "including the current one) removes it"
+                + (". Equality deletes are matched by partition only, and deleted rows are not "
+                   "removed from the sample" if dels.equality_files else "")
+            )
+        if prof.num_files:
+            blind = [c for c in sorted(wl.column_frequency()) if c in prof.columns
+                     and prof.files.lo[c].dtype != object and not np.isfinite(prof.files.lo[c]).any()
+                     and not prof.files.partitioned_on(c).any()]
+            if blind:
+                notes.append(
+                    f"no file statistics for {', '.join(blind)}: the writer did not record min/max "
+                    "(metrics mode 'none', or nested fields written by pyiceberg), so a sort on them "
+                    "cannot prune until it does; partitioning still can"
+                )
+        rows_per_rg = None
+        if cfg.row_group_pruning and prof.num_files:
+            rows_per_rg = self._load_row_groups(prof, wl, cfg, notes)
         file_cost = cfg.file_open_cost * prof.full_file_bytes(rows_per_file)
         colprojs = np.array([prof.colproj(s) for s in wl.scans], dtype=np.float64)
         baseline = replay(wl, prof.files, colprojs, file_cost, scope)
@@ -260,6 +306,7 @@ class Advisor:
             "files": prof.num_files,
             "bytes": prof.total_bytes,
             "rows": prof.total_rows,
+            "delete_files": dels.files if dels is not None else 0,
             "scans": len(wl),
             "rows_per_file": rows_per_file,
         }
@@ -337,19 +384,28 @@ class Advisor:
                 if anchor is not None:
                     to_verify.append(anchor)
 
-        # A multi-field spec must beat each of its fields alone: verify those too, so the
-        # simplicity rule can fall back to one field when the second adds little.
+        # A multi-field spec must beat every smaller spec it contains: verify those too, so the
+        # simplicity rule can fall back to fewer fields when the extra one adds little.
         keys = {c.layout.key for c in to_verify}
+
+        def add(layout: Layout) -> None:
+            if layout.key not in keys:
+                match = next((x for x in cands if x.layout.key == layout.key), None)
+                if match is not None:
+                    to_verify.append(match)
+                    keys.add(layout.key)
+
+        # Partition first: a verified partition+sort is compared with its partition alone.
+        for c in list(to_verify):
+            if c.layout.partition and c.layout.sort is not None:
+                add(Layout(c.layout.partition))
         for c in list(to_verify):
             if len(c.layout.partition) < 2:
                 continue
-            for pf in c.layout.partition:
-                single = Layout((pf,)).key
-                if single not in keys:
-                    match = next((x for x in cands if x.layout.key == single), None)
-                    if match is not None:
-                        to_verify.append(match)
-                        keys.add(single)
+            fields = c.layout.partition
+            for r in range(1, len(fields)):
+                for sub in itertools.combinations(fields, r):  # every smaller spec it contains
+                    add(Layout(sub))
 
         # ---- Stage 5: shadow verification
         verified = bool(verify and sample is not None and sample.num_rows and to_verify)
@@ -358,7 +414,7 @@ class Advisor:
             for c in to_verify:
                 files, info = simulate_layout(
                     sample, c.layout, prof.types, rows_per_file, prof.bytes_per_row,
-                    cfg.min_rows_per_shadow_file,
+                    cfg.min_rows_per_shadow_file, rows_per_rg,
                 )
                 c.replay = replay(wl, files, colprojs, file_cost, scope)
                 c.verified = c.replay.benefit
@@ -372,7 +428,7 @@ class Advisor:
                 )
             if not current.is_trivial:
                 files, _ = simulate_layout(sample, current, prof.types, rows_per_file,
-                                           prof.bytes_per_row, cfg.min_rows_per_shadow_file)
+                                           prof.bytes_per_row, cfg.min_rows_per_shadow_file, rows_per_rg)
                 stats["current_layout_simulated"] = replay(wl, files, colprojs, file_cost, scope).benefit
             if self.feedback is not None:
                 self.feedback.mark_verified(uuid)

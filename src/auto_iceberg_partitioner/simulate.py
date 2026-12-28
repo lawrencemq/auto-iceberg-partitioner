@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Callable, Sequence
 
 import numpy as np
+import pyarrow as pa
 from pyiceberg import types as T
 from pyiceberg.expressions import AlwaysTrue
 
@@ -76,6 +77,8 @@ class Sample:
         schema = table.schema()
         proj = schema.select(*[schema.find_column_name(profile.columns[c].field_id) for c in cols])
         arrow = ArrowScan(table.metadata, table.io, proj, AlwaysTrue()).to_table(chosen)
+        while any(pa.types.is_struct(f.type) for f in arrow.schema):
+            arrow = arrow.flatten()  # struct children become "payload.user_id" columns
         nrows = arrow.num_rows
         counts = np.array([t.file.record_count for t in chosen], dtype=np.int64)
         extreme = set(_extreme_files(profile, cols)) if include_extremes else set()
@@ -256,7 +259,13 @@ def simulate_layout(
     rows_per_file: float,
     bytes_per_row: float,
     min_rows_per_file: int = 50,
+    rows_per_row_group: float | None = None,
+    min_rows_per_row_group: int = 20,
 ) -> tuple[FileSet, SimulationInfo]:
+    """Shadow files of ``layout`` cut from the sample. With ``rows_per_row_group``, each file
+    is also cut into row groups of that many (real) rows, with their own statistics; a row
+    group holds at least ``min_rows_per_row_group`` sampled rows, so a sparse sample gets
+    fewer, larger row groups (less pruning credited, never more)."""
     n = sample.num_rows
     cols = sample.columns
     order, gid, pvals = layout_order(layout, cols, types, ranks=lambda c: sample.ranks(c)[0])
@@ -278,8 +287,45 @@ def simulate_layout(
 
     real_rows = np.round(lengths / sample.fraction) if sample.fraction > 0 else lengths
     files = FileSet(rows=real_rows, bytes=real_rows * bytes_per_row, types=dict(types))
-    impute = 0 < sample.fraction < 1 and m > 0
     partition_sources = {pf.column for pf in layout.partition}
+    _set_bounds(files, sample, order, starts, lengths, real_rows, types, partition_sources)
+    for pf in layout.partition:
+        files.partitioned[pf.column] = np.ones(m, dtype=bool)
+        files.partition_transforms[(pf.column, pf.transform)] = np.ones(m, dtype=bool)
+        if pf.transform.startswith("bucket["):
+            nb = int(pf.transform[len("bucket["):-1])
+            vals = pvals[str(pf)][starts] if m else np.zeros(0)
+            files.buckets[(pf.column, nb)] = np.nan_to_num(vals, nan=-1).astype(np.int64)
+    if rows_per_row_group and m:
+        from .rowgroups import RowGroups, inherit
+
+        per_rg = max(int(round(rows_per_row_group * sample.fraction)), min_rows_per_row_group)
+        rg_starts = np.concatenate([np.arange(s, s + int(L), per_rg) for s, L in zip(starts, lengths)])
+        # fold a short tail into the row group before it, as a writer's last group is
+        ends = np.r_[starts[1:], n]
+        parent = np.searchsorted(starts, rg_starts, "right") - 1
+        tail = (ends[parent] - rg_starts < per_rg // 2) & (rg_starts != starts[parent])
+        rg_starts, parent = rg_starts[~tail], parent[~tail]
+        rg_len = np.diff(np.r_[rg_starts, n]).astype(np.float64)
+        rg_rows = np.round(rg_len / sample.fraction) if sample.fraction > 0 else rg_len
+        stats = inherit(files, parent)
+        stats.rows, stats.bytes = rg_rows, rg_rows * bytes_per_row
+        _set_bounds(stats, sample, order, rg_starts, rg_len, rg_rows, types, partition_sources)
+        files.row_groups = RowGroups(parent, stats, m)
+    # Sparse also when partitions cut files short of the target (many small partitions).
+    low_density = low_density or (m > 0 and float(np.median(lengths)) < min_rows_per_file)
+    info = SimulationInfo(m, per, len(g_start), bool(low_density))
+    return files, info
+
+
+def _set_bounds(files: FileSet, sample: Sample, order: np.ndarray, starts: np.ndarray,
+                lengths: np.ndarray, real_rows: np.ndarray, types: dict[str, T.IcebergType],
+                partition_sources: set[str]) -> None:
+    """Min/max/null counts of the sample rows ``order[starts[k]:starts[k]+lengths[k]]`` per
+    unit (file or row group), widened toward what the unit's real rows would show."""
+    cols = sample.columns
+    m = len(starts)
+    impute = 0 < sample.fraction < 1 and m > 0
     for c, arr in cols.items():
         if m == 0:
             files.lo[c], files.hi[c] = FileSet.unknown_bounds(V.kind_of(types[c]), 0)
@@ -318,14 +364,3 @@ def simulate_layout(
         # scale null counts so "all null" and "no nulls" stay exact
         scaled = np.minimum(np.ceil(null_count / max(sample.fraction, 1e-12)), real_rows)
         files.nulls[c] = np.where(null_count == lengths, real_rows, scaled).astype(np.int64)
-    for pf in layout.partition:
-        files.partitioned[pf.column] = np.ones(m, dtype=bool)
-        files.partition_transforms[(pf.column, pf.transform)] = np.ones(m, dtype=bool)
-        if pf.transform.startswith("bucket["):
-            nb = int(pf.transform[len("bucket["):-1])
-            vals = pvals[str(pf)][starts] if m else np.zeros(0)
-            files.buckets[(pf.column, nb)] = np.nan_to_num(vals, nan=-1).astype(np.int64)
-    # Sparse also when partitions cut files short of the target (many small partitions).
-    low_density = low_density or (m > 0 and float(np.median(lengths)) < min_rows_per_file)
-    info = SimulationInfo(m, per, len(g_start), bool(low_density))
-    return files, info

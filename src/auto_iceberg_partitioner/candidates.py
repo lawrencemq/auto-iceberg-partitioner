@@ -397,6 +397,26 @@ def partition_candidates(
             if n >= 2:
                 ladders[c] = [PartitionFieldSpec(c, f"bucket[{m}]")
                               for m in (n >> k for k in range(0, 12, 2)) if m >= 2]
+        elif isinstance(t, T.StringType):
+            # truncate[L]: partitions by prefix, for LIKE 'p%' and range filters. Finest healthy
+            # prefix length wins; each shorter one is a coarser fallback for pairing.
+            lengths = [8, 6, 4, 3, 2, 1]
+            for k, L in enumerate(lengths):
+                if consider(PartitionFieldSpec(c, f"truncate[{L}]")):
+                    ladders[c] = [PartitionFieldSpec(c, f"truncate[{m}]") for m in lengths[k:]]
+                    break
+        elif isinstance(t, T.DecimalType):
+            # truncate[w] on the unscaled value (Iceberg's definition): width ~ one target file.
+            lo, hi = profile.files.lo[c], profile.files.hi[c]
+            if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
+                span = float(hi[np.isfinite(hi)].max() - lo[np.isfinite(lo)].min())
+                unscaled = _nice(span * target / profile.total_bytes * 10**t.scale)
+                for _ in range(3):
+                    if consider(PartitionFieldSpec(c, f"truncate[{unscaled}]")):
+                        ladders[c] = [PartitionFieldSpec(c, f"truncate[{w}]")
+                                      for w in (unscaled, _nice(unscaled * 2.5), _nice(unscaled * 6.25))]
+                        break
+                    unscaled = _nice(unscaled * 2.5)
         elif isinstance(t, (T.IntegerType, T.LongType)):
             lo, hi = profile.files.lo[c], profile.files.hi[c]
             if len(lo) and np.isfinite(lo).any() and np.isfinite(hi).any():
@@ -410,11 +430,17 @@ def partition_candidates(
                     width = _nice(width * 2.5)
 
     if config.max_partition_fields >= 2:
-        _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected)
+        specs = _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected)
+        budget = config.max_multi_field_specs
+        for _k in range(3, config.max_partition_fields + 1):
+            if budget <= 0 or not specs:
+                break
+            specs = _extend_specs(specs, ladders, scores, sized, healthy, why, accept, rejected, budget)
+            budget -= len(specs)
     return out
 
 
-def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected) -> None:
+def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, accept, rejected) -> list:
     """Two-field specs from columns that partition well on their own.
 
     A second field only splits partitions further, so a field that is too fine alone is
@@ -424,6 +450,7 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
     cols = [s.column for s in scores if s.column in ladders]
     made = 0
     alone: dict[str, float] = {}
+    accepted: list[tuple] = []
 
     def splits_further(spec, sizing) -> bool:
         """A pair must cut the data finer than its finest field alone (``year`` over a
@@ -437,7 +464,7 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
     for i, a in enumerate(cols):
         for b in cols[i + 1:]:
             if made >= config.max_multi_field_specs:
-                return
+                return accepted
             first, second = (b, a) if (V.is_temporal(profile.types[b])
                                       and not V.is_temporal(profile.types[a])) else (a, b)
             found = 0
@@ -450,6 +477,7 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
                         continue
                     if healthy(sizing):
                         accept(spec, sizing)
+                        accepted.append((spec, sizing))
                         found += 1
                         made += 1
                         break  # coarser second fields only lose pruning
@@ -460,6 +488,44 @@ def _pair_candidates(ladders, scores, profile, config, sized, healthy, why, acce
             if first_failure is not None and rejected is not None:
                 spec, sizing = first_failure
                 rejected.append(PartitionRejection(spec, sizing, why(sizing)))
+    return accepted
+
+
+def _extend_specs(parents, ladders, scores, sized, healthy, why, accept, rejected, budget) -> list:
+    """One more field on each accepted (k-1)-field spec, from a column it does not use yet.
+
+    The field is the finest of that column's healthy fields for which the joint partitions
+    still pass the file-size check, and it must split the parent's partitions further. At
+    most ``budget`` specs; each column set once.
+    """
+    out: list[tuple] = []
+    seen: set[frozenset] = set()
+    order = [s.column for s in scores if s.column in ladders]
+    for parent, psizing in parents:
+        used = {f.column for f in parent}
+        for c in order:
+            if c in used or len(out) >= budget:
+                continue
+            key = frozenset(used | {c})
+            if key in seen:
+                continue
+            seen.add(key)
+            first_failure = None
+            for f in ladders[c]:
+                spec = (*parent, f)
+                sizing = sized(spec)
+                if sizing is None or sizing.partitions <= 1.05 * psizing.partitions:
+                    continue
+                if healthy(sizing):
+                    accept(spec, sizing)
+                    out.append((spec, sizing))
+                    break
+                if first_failure is None:
+                    first_failure = (spec, sizing)
+            else:
+                if first_failure is not None and rejected is not None:
+                    rejected.append(PartitionRejection(first_failure[0], first_failure[1], why(first_failure[1])))
+    return out
 
 
 def sort_candidates(scores: list[ColumnScore], config: AdvisorConfig) -> list[SortSpec]:
@@ -468,7 +534,9 @@ def sort_candidates(scores: list[ColumnScore], config: AdvisorConfig) -> list[So
     for r in range(1, min(config.max_key_columns, len(cols)) + 1):
         for combo in itertools.combinations(cols, r):  # keeps benefit order
             out.append(SortSpec(combo, "linear"))
-            if r > 1 and config.include_zorder:
+            # Iceberg's z-order rewrite cannot address struct fields (Spark fails with
+            # FIELD_NOT_FOUND), so nested columns get linear sorts only.
+            if r > 1 and config.include_zorder and not any("." in c for c in combo):
                 out.append(SortSpec(combo, "zorder"))
     return out
 

@@ -65,6 +65,21 @@ class Engine(ABC):
     def scan_metrics(self, sql: str, table: str) -> ScanMetrics:
         """Run ``sql`` and report what the engine read from ``table``."""
 
+    # ------------------------------------------------------------------ timing
+
+    def run_query(self, sql: str, table: str) -> None:
+        """Run ``sql`` to completion, reading ``table`` as the engine reads Iceberg (for timing)."""
+        raise NotImplementedError(f"{self.name} cannot time queries")
+
+    def full_scan(self, name: str) -> None:
+        """Read every column of every row of ``name``: the unit of the cost model."""
+        raise NotImplementedError(f"{self.name} cannot time full scans")
+
+    def copy_table(self, src: str, dst: str, *, num_files: int | None = None) -> Any:
+        """(Re)create ``dst`` as an unpartitioned, unsorted copy of ``src``'s rows with its
+        ``write.*`` properties, in ``num_files`` files if given (for calibration rewrites)."""
+        raise NotImplementedError(f"{self.name} cannot copy tables")
+
     def apply(self, name: str, layout: Layout, *, current: Layout | None = None) -> Any:
         """Move table ``name`` to ``layout`` with this engine's DDL, rewriting existing files."""
         from .. import ddl

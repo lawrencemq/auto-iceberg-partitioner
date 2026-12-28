@@ -169,22 +169,57 @@ class _ScanContext:
         self.columns = columns
         self.single_source = single_source
 
-    def owns(self, col: exp.Column) -> str | None:
-        name = col.name.lower()
-        if not name or name == "*":
+    def owns(self, col: exp.Expression) -> str | None:
+        parts = _parts(col)
+        if not parts or parts[-1] in ("", "*"):
             return None
+        if self.columns is not None and len(parts) > 1:
+            # ``a.b.c`` may be alias ``a`` + struct path ``b.c``, or the path ``a.b.c`` itself.
+            for k in range(len(parts)):
+                path, prefix = ".".join(parts[k:]), parts[:k]
+                if path in self.columns and (not prefix or prefix[-1] == self.alias):
+                    return path
+            return None
+        name = parts[-1]
         if self.columns is not None and name not in self.columns:
             return None
-        qual = col.table.lower()
+        qual = parts[-2] if len(parts) > 1 else ""
         if qual:
             return name if qual == self.alias else None
         return name if (self.columns is not None or self.single_source) else None
+
+    def struct_leaves(self, col: exp.Expression) -> list[str]:
+        """Leaf columns under a struct reference (``SELECT payload``), for projection."""
+        if self.columns is None:
+            return []
+        parts = _parts(col)
+        for k in range(len(parts)):
+            path, prefix = ".".join(parts[k:]), parts[:k]
+            if prefix and prefix[-1] != self.alias:
+                continue
+            leaves = [c for c in self.columns if c.startswith(path + ".")]
+            if leaves:
+                return leaves
+        return []
+
+
+def _parts(node: exp.Expression) -> list[str]:
+    """Identifier parts of a column reference, outermost first; struct access chains that
+    sqlglot parses as ``Dot`` are flattened too."""
+    if isinstance(node, exp.Column):
+        return [p.name.lower() for p in node.parts]
+    if isinstance(node, exp.Dot):
+        left, right = _parts(node.this), node.expression
+        if not left or not isinstance(right, (exp.Identifier, exp.Var)):
+            return []
+        return left + [right.name.lower()]
+    return []
 
 
 def _column_of(node: exp.Expression, ctx: _ScanContext) -> str | None:
     while isinstance(node, (exp.Paren, exp.Cast, exp.TryCast)):
         node = node.this
-    if isinstance(node, exp.Column):
+    if isinstance(node, (exp.Column, exp.Dot)):
         return ctx.owns(node)
     return None
 
@@ -466,12 +501,16 @@ def _scans_from_tree(
         )
         if star and columns is not None:
             projected = set(columns)
-        for col in select.find_all(exp.Column):
+        for col in select.find_all(exp.Column, exp.Dot):
+            if isinstance(col.parent, exp.Dot) and col is col.parent.this:
+                continue  # the outer Dot is the whole reference
             if col.find_ancestor(exp.Select) is not select and col.table.lower() != alias:
                 continue
             name = ctx.owns(col)
             if name:
                 projected.add(name)
+            else:
+                projected.update(ctx.struct_leaves(col))
         projected.update(p.column for p in preds + dynamic)
         out.append((preds, projected, sig, dynamic))
     return out
@@ -494,7 +533,7 @@ def _coerce(pred: Predicate, columns: ColumnTypes) -> Predicate | None:
 
 def column_types(schema: Schema | ColumnTypes) -> dict[str, T.IcebergType]:
     if isinstance(schema, Schema):
-        return {f.name.lower(): f.field_type for f in schema.fields}
+        return {name: f.field_type for name, f in V.leaf_fields(schema.fields)}
     return {k.lower(): v for k, v in schema.items()}
 
 

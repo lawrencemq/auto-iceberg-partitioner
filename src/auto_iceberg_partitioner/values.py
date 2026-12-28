@@ -63,6 +63,24 @@ def kind_of(t: T.IcebergType) -> str:
     return UNSUPPORTED
 
 
+def leaf_fields(fields) -> list[tuple[str, Any]]:
+    """Primitive fields of a schema or struct, struct children included, by lower-case dotted
+    path (``payload.user_id``). List and map elements are left out: Iceberg cannot partition
+    on them, and engines rarely prune them."""
+    out: list[tuple[str, Any]] = []
+
+    def walk(prefix: str, fs) -> None:
+        for f in fs:
+            name = f"{prefix}{f.name.lower()}"
+            if isinstance(f.field_type, T.StructType):
+                walk(name + ".", f.field_type.fields)
+            else:
+                out.append((name, f))
+
+    walk("", fields)
+    return out
+
+
 def is_integral(t: T.IcebergType) -> bool:
     return isinstance(t, _INTEGRAL_TYPES)
 

@@ -159,12 +159,16 @@ class SparkEngine(Engine):
         target_file_bytes: int | None = None,
         compact: bool = True,
         distribution_mode: str = "hash",
+        properties: dict[str, str] | None = None,
     ):
+        """Create ``name`` with ``layout`` and append ``data``. ``properties`` are extra table
+        properties, e.g. ``{"write.delete.mode": "merge-on-read"}``."""
         batches = [data] if isinstance(data, pa.Table) else list(data)
         full = self.qualified(name)
         props = {"format-version": "2", "write.distribution-mode": distribution_mode}
         if target_file_bytes:
             props["write.target-file-size-bytes"] = str(int(target_file_bytes))
+        props.update(properties or {})
         tbl = ", ".join(f"'{k}'='{v}'" for k, v in props.items())
         first = self._view(f"{name}_0", batches[0])
         self.spark.sql(f"DROP TABLE IF EXISTS {full}")
@@ -194,6 +198,26 @@ class SparkEngine(Engine):
         else:
             call = f"strategy => 'binpack', {opts}"
         self.spark.sql(f"CALL {proc}.rewrite_data_files(table => '{arg}', {call})")
+
+    def run_query(self, sql: str, table: str) -> None:
+        self.spark.sql(sql).collect()
+
+    def full_scan(self, name: str) -> None:
+        # the noop sink materializes every column without the cost of writing them anywhere
+        self.spark.table(self.qualified(name)).write.format("noop").mode("overwrite").save()
+
+    def copy_table(self, src: str, dst: str, *, num_files: int | None = None):
+        s, d = self.qualified(src), self.qualified(dst)
+        props = self.spark.sql(f"SHOW TBLPROPERTIES {s}").collect()
+        keep = {r[0]: r[1] for r in props if r[0].startswith("write.") or r[0] == "format-version"}
+        df = self.spark.table(s)
+        df = df.repartition(num_files) if num_files else df
+        self.spark.sql(f"DROP TABLE IF EXISTS {d}")
+        w = df.writeTo(d).using("iceberg")
+        for k, v in keep.items():
+            w = w.tableProperty(k, v)
+        w.create()
+        return self.load_table(dst)
 
     def load_table(self, name: str):
         from pyiceberg.table import StaticTable

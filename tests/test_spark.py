@@ -241,3 +241,138 @@ def test_advisor_two_field_spec_round_trip_on_spark(registered, wh, dims):
     wl = Workload.from_sql(sql, "sales_mf_rt", after.schema(), dialect="spark", dimensions=dims)
     measured = [spark.scan_metrics(q, "sales_mf_rt").bytes_fraction for q, _ in sql]
     assert weighted_skipped(wl, measured) == pytest.approx(rec.best.replay.bytes_skipped, abs=0.02)
+
+
+MOR = {"write.delete.mode": "merge-on-read", "write.update.mode": "merge-on-read"}
+
+
+def test_merge_on_read_delete_files_are_profiled(registered, wh, dims):
+    """Spark writes positional delete files; the profile counts them, live rows match Spark,
+    the sample drops deleted rows, and the baseline pays for reading the deletes."""
+    from auto_iceberg_partitioner.simulate import Sample
+
+    spark = registered
+    full = spark.qualified("sales_mor")
+    spark.write_table("sales_mor", wh.batches("backfill"), None, target_file_bytes=TARGET, properties=MOR)
+    spark.spark.sql(f"DELETE FROM {full} WHERE channel = 'phone'")
+    spark.spark.sql(f"DELETE FROM {full} WHERE store_id <= 5")
+    t = spark.load_table("sales_mor")
+    prof = TableProfile.from_table(t)
+
+    n_delete_files = spark.spark.sql(f"SELECT count(*) FROM {full}.delete_files").collect()[0][0]
+    live = spark.spark.sql(f"SELECT count(*) FROM {full}").collect()[0][0]
+    assert n_delete_files > 0
+    assert prof.deletes.position_files == n_delete_files
+    assert prof.total_rows == pytest.approx(live)
+    assert prof.files.total_rows == wh.sales.num_rows  # data files still hold every row
+    assert prof.total_bytes < prof.files.total_bytes  # live bytes exclude deleted rows
+
+    sample = Sample.from_table(prof, ["event_ts", "channel", "store_id"], float("inf"), 10**9)
+    assert sample.num_rows == live
+    assert "phone" not in set(sample.columns["channel"].tolist())
+
+    sql = spark_workload(wh, ("daily_channel",))
+    wl = Workload.from_sql(sql, "sales_mor", t.schema(), dialect="spark")
+    base = replay(wl, prof.files, np.ones(len(wl)))
+    clean = replay(wl, TableProfile.from_table(
+        spark.write_table("sales_cow", wh.batches("backfill"), None, target_file_bytes=TARGET)).files,
+        np.ones(len(wl)))
+    assert (base.bytes_fraction > clean.bytes_fraction).all()  # deletes cost every scan
+
+    cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+    rec = Advisor(t, sql, table_name="sales_mor", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert any("merge-on-read" in n and "delete files" in n for n in rec.notes), rec.explain()
+
+
+def test_nested_fields_on_spark(registered):
+    """Spark records min/max for struct children, so a sort on ``payload.user_id`` prunes;
+    the advisor's DDL on a nested field runs, and Spark-measured pruning matches replay."""
+    from test_nested import events
+
+    spark = registered
+    data = events()
+    layout = Layout((PartitionFieldSpec("payload.ts", "day"),), SortSpec(("payload.user_id",)))
+    t = spark.write_table("events_nested", [data], layout, target_file_bytes=8_000)
+    prof = TableProfile.from_table(t)
+    assert [str(p) for p in prof.current_layout.partition] == ["day(payload.ts)"]
+    assert np.isfinite(prof.files.lo["payload.user_id"]).all()  # Spark writes nested stats
+    sql = ["SELECT count(*) FROM events_nested WHERE payload.user_id BETWEEN 100 AND 140",
+           "SELECT count(*) FROM events_nested WHERE payload.ts >= TIMESTAMP '2026-01-20 00:00:00'"]
+    wl = Workload.from_sql(sql, "events_nested", t.schema(), dialect="spark")
+    measured = np.array([spark.scan_metrics(q, "events_nested").bytes_fraction for q in sql])
+    np.testing.assert_allclose(measured, replay(wl, prof.files, np.ones(2)).bytes_fraction, atol=1e-9)
+    assert measured[0] < 0.5 and measured[1] < 0.7, measured  # the nested sort and partition both prune
+
+    base = spark.write_table("events_nested_rt", [data], None, target_file_bytes=40_000)
+    bprof = TableProfile.from_table(base)
+    cfg = AdvisorConfig.scaled_to(bprof.full_file_bytes(bprof.rows_per_file()))
+    q = [(s.replace("events_nested", "events_nested_rt"), 1.0) for s in sql]
+    rec = Advisor(base, q, table_name="events_nested_rt", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert rec.action == CHANGE, rec.explain()
+    assert all(c.startswith("payload.") for c in rec.layout.columns), rec.explain()
+    spark.execute(rec.to_sql("spark", spark.qualified("events_nested_rt")))
+    spark.compact("events_nested_rt", rec.layout)
+    after = spark.load_table("events_nested_rt")
+    assert [str(p) for p in TableProfile.from_table(after).current_layout.partition] == \
+        [str(p) for p in rec.layout.partition]
+    wl2 = Workload.from_sql(q, "events_nested_rt", after.schema(), dialect="spark")
+    got = weighted_skipped(wl2, [spark.scan_metrics(s, "events_nested_rt").bytes_fraction for s, _ in q])
+    assert got == pytest.approx(rec.best.replay.bytes_skipped, abs=0.03)
+
+
+def test_row_groups_of_spark_files(registered):
+    """Footers of Spark-written files map to Iceberg field ids; replay with them equals
+    pyarrow's own row-group filter on the same files."""
+    from test_row_groups import SQL, data as rg_data
+
+    from auto_iceberg_partitioner.rowgroups import read_row_groups
+
+    spark = registered
+    data = rg_data.__wrapped__()
+    t = spark.write_table("rg_sorted", [data], Layout((), SortSpec(("customer_id",))),
+                          target_file_bytes=400_000,
+                          properties={"write.parquet.row-group-size-bytes": "60000",
+                                      "write.parquet.page-row-limit": "200"})
+    prof = TableProfile.from_table(t)
+    rg = read_row_groups(t, prof.tasks, prof.files, prof.columns)
+    assert rg.read_files == prof.num_files and rg.mean_per_file > 2, rg.mean_per_file
+    sql = [s.replace(" t ", " rg_sorted ") for s in SQL]
+    wl = Workload.from_sql(sql, "rg_sorted", t.schema(), dialect="spark")
+    prof.files.row_groups = rg
+    ours = replay(wl, prof.files, np.ones(len(wl))).bytes_fraction
+    np.testing.assert_allclose(ours, bench.measure_row_groups(t, wl).bytes_fraction, atol=1e-9)
+    assert ours[0] < 0.5 * spark.scan_metrics(sql[0], "rg_sorted").bytes_fraction
+
+
+def test_latency_and_calibration_on_spark(registered):
+    """The timing helpers run end to end on Spark: a rewritten copy reads what the advisor
+    predicted, and calibration yields positive cost factors that plug into AdvisorConfig."""
+    from test_row_groups import SQL, data as rg_data
+
+    from auto_iceberg_partitioner.latency import calibrate, compare_latency
+
+    spark = registered
+    data = rg_data.__wrapped__()
+    spark.write_table("lat", [data], None, target_file_bytes=400_000)
+    base = spark.load_table("lat")
+    prof = TableProfile.from_table(base)
+    cfg = AdvisorConfig.scaled_to(prof.full_file_bytes(prof.rows_per_file()))
+    sql = [s.replace(" t ", " lat ") for s in SQL]
+    rec = Advisor(base, sql, table_name="lat", dialect="spark", now_ms=0, config=cfg).recommend()
+    assert rec.action == CHANGE, rec.explain()
+    cmp = compare_latency(spark, "lat", rec.layout, sql, repeats=1, warmup=1, recommendation=rec)
+    assert len(cmp.before) == len(cmp.after) == len(sql)
+    assert all(t.seconds > 0 for t in cmp.before + cmp.after)
+    # the workload total, what the advisor optimizes (Spark's file splits vary run to run)
+    assert cmp.measured_bytes_fraction.mean() == pytest.approx(cmp.predicted_bytes_fraction.mean(), abs=0.04)
+    assert "| **workload** |" in cmp.table()
+    assert TableProfile.from_table(spark.load_table("lat")).current_layout.is_trivial  # original untouched
+
+    cal = calibrate(spark, "lat", [Layout((PartitionFieldSpec("ts", "month"),)),
+                                   Layout((), SortSpec(("customer_id",)))],
+                    repeats=1, small_files=40)
+    assert set(cal.factors) == {"partition_cost_factor", "sort_cost_factor", "file_open_cost"}
+    assert all(v >= 0 for v in cal.factors.values()) and cal.scan_seconds > 0
+    tuned = cal.apply(cfg)
+    assert tuned.sort_cost_factor == cal.factors["sort_cost_factor"] and tuned.file_size_scale == cfg.file_size_scale
+    assert "full scan" in cal.describe()

@@ -61,23 +61,41 @@ def replay(
     only on partition source columns).
     """
     n = len(workload)
-    total_bytes = files.total_bytes
-    bf = np.ones(n)
+    # Fractions are of the table's live data: what a compacted table holds. Merge-on-read
+    # tables also read delete files with every data file, so their fractions can exceed 1.
+    total_bytes = files.live_bytes
+    full = files.scan_bytes() / total_bytes if total_bytes > 0 else 1.0
+    bf = np.full(n, full)
     fr = np.full(n, float(len(files)))
-    cache: dict[Predicate, np.ndarray] = {}
+    rg = files.row_groups
+    caches: dict[int, dict[Predicate, np.ndarray]] = {}
+
+    def mask(scan, fs: FileSet) -> np.ndarray:
+        cache = caches.setdefault(id(fs), {})
+        if dynamic_filter_scope == "partition" and scan.dynamic_columns:
+            static = [p for p in scan.predicates if p.column not in scan.dynamic_columns]
+            m = file_mask(static, fs, cache)
+            for p in scan.predicates:
+                if p.column in scan.dynamic_columns:
+                    m &= partition_value_mask(p, fs)
+            return m
+        return file_mask(scan.predicates, fs, cache)
+
     for i, scan in enumerate(workload.scans):
         if not scan.predicates or len(files) == 0:
             continue
-        if dynamic_filter_scope == "partition" and scan.dynamic_columns:
-            static = [p for p in scan.predicates if p.column not in scan.dynamic_columns]
-            m = file_mask(static, files, cache)
-            for p in scan.predicates:
-                if p.column in scan.dynamic_columns:
-                    m &= partition_value_mask(p, files)
-        else:
-            m = file_mask(scan.predicates, files, cache)
-        fr[i] = float(m.sum())
-        bf[i] = float(files.bytes[m].sum() / total_bytes) if total_bytes > 0 else 1.0
+        m = mask(scan, files)
+        fr[i] = float(m.sum())  # files opened: their footers are read even if no row group is
+        if rg is None:
+            bf[i] = files.scan_bytes(m) / total_bytes if total_bytes > 0 else 1.0
+            continue
+        rm = mask(scan, rg.stats) & m[rg.parent]
+        read = float(rg.stats.bytes[rm].sum())
+        if files.delete_bytes is not None:
+            hit = np.zeros(len(files), dtype=bool)
+            hit[rg.parent[rm]] = True
+            read += float(files.delete_bytes[hit].sum())
+        bf[i] = read / total_bytes if total_bytes > 0 else 1.0
     overhead = fr * file_cost_bytes / total_bytes if total_bytes > 0 else np.zeros(n)
     saved = colprojs * (1.0 - bf) - overhead
     weights = np.array([s.weight for s in workload.scans], dtype=np.float64)

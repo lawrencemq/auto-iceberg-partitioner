@@ -173,9 +173,9 @@ def test_simulated_files_carry_every_partition_field(prof, full_sample):
     "names, expected",
     [
         (("daily_channel",), "day(event_date), channel"),
-        # month(event_date), store_id skips 99.0% and store_id alone 98.0%: within the
+        # month(event_date), store_id skips 99.0%, day(event_date) alone 98.3%: within the
         # simplicity tolerance, so the single field wins.
-        (("store_day",), "store_id"),
+        (("store_day",), "day(event_date)"),
         (("daily_channel", "store_day"), "day(event_date), channel"),
     ],
 )
@@ -264,3 +264,57 @@ def test_join_filters_are_tested_on_partition_values_not_file_bounds():
     assert partition_value_mask(p, files).tolist() == [True, False, True]  # partition values
     between = Predicate("k", "between", (14.0, 30.0))
     assert partition_value_mask(between, files).tolist() == [False, True, True]
+
+
+# --------------------------------------------------------------------------- three fields
+
+
+@pytest.fixture(scope="module")
+def three_way(catalog):
+    import datetime as dt
+
+    import pyarrow as pa
+
+    n = 300_000
+    rng = np.random.default_rng(5)
+    start = dt.date(2026, 1, 1).toordinal()
+    days = rng.integers(0, 240, n)  # late-arriving data: ingestion order says nothing about d
+    data = pa.table({
+        "d": pa.array([dt.date.fromordinal(start + int(x)) for x in days], pa.date32()),
+        "region": pa.array(np.array(["na", "eu", "apac", "latam", "mea", "anz"])[rng.integers(0, 6, n)]),
+        "tier": pa.array(np.array(["free", "basic", "plus", "pro", "ent"])[rng.integers(0, 5, n)]),
+        "amount": pa.array(rng.gamma(2.0, 20.0, n)),
+    })
+    t = bench.write_table(catalog, "bench.three", [data], None, rows_per_file=ROWS_PER_FILE)
+    sql = [f"SELECT sum(amount) FROM t WHERE d >= DATE '2026-{m:02d}-01' AND d < DATE '2026-{m + 2:02d}-01' "
+           f"AND region IN ('{r1}', '{r2}') AND tier = '{tier}'"
+           for m, r1, r2, tier in ((1, "na", "eu", "pro"), (3, "apac", "mea", "free"),
+                                   (5, "latam", "anz", "plus"), (6, "eu", "apac", "ent"))]
+    return data, t, sql
+
+
+def test_three_field_specs_when_allowed(three_way, catalog):
+    data, t, sql = three_way
+    prof = TableProfile.from_table(t)
+    base = prof.full_file_bytes(prof.rows_per_file())
+    two = Advisor(t, sql, table_name="t", dialect="duckdb", now_ms=0,
+                  config=AdvisorConfig.scaled_to(base)).recommend()
+    assert len(two.layout.partition) <= 2, two.explain()  # the default cap
+    three = Advisor(t, sql, table_name="t", dialect="duckdb", now_ms=0,
+                    config=AdvisorConfig.scaled_to(base, max_partition_fields=3)).recommend()
+    assert three.action == CHANGE, three.explain()
+    assert {pf.column for pf in three.layout.partition} == {"d", "region", "tier"}, three.explain()
+    assert three.partition_sizing.acceptable(AdvisorConfig.scaled_to(base))
+    # every smaller spec it contains was verified, and it beat them by more than the tolerance
+    verified = {spec_str(c.layout.partition): c.verified for c in three.candidates
+                if c.layout.sort is None and c.verified is not None}
+    best_two = max(v for k, v in verified.items() if k.count(",") == 1)
+    assert three.best.verified > best_two * 1.02
+
+    phys = bench.write_table(catalog, "bench.three_rec", [data], three.layout, rows_per_file=ROWS_PER_FILE)
+    wl = Workload.from_sql(sql, "t", phys.schema(), dialect="duckdb")
+    truth = bench.measure_pruning(phys, wl)
+    got = float(1 - truth.bytes_fraction.mean())
+    assert three.best.replay.bytes_skipped == pytest.approx(got, abs=0.01)
+    assert got > two.best.replay.bytes_skipped + 0.03
+    assert sum("ADD PARTITION FIELD" in s for s in three.to_sql("spark", "db.t")) == 3

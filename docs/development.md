@@ -10,6 +10,8 @@ uv run pytest                                   # ~5 min at SF0.1; AIP_TPCH_SF=0
 uv run experiments/report.py --sf 1             # re-runs all scenarios, writes docs/img/*.png and results/report.md
 uv run experiments/report.py --charts-only      # re-render charts from results/report.json
 uv run experiments/viability.py --sf 1          # per-candidate TPC-H detail
+uv run experiments/multi_field.py               # two-field specs -> docs/img/multi_field.png
+uv run experiments/latency.py                   # Spark latency + cost calibration -> docs/img/latency.png (~5 min)
 ```
 
 If DuckDB cannot download its `tpch` extension itself, for example behind an HTTPS proxy,

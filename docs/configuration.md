@@ -43,10 +43,16 @@ Advisor(table, queries, *, table_name=None, dialect=None, config=None,
 | `layout_preference_margin` | how much better (net) a costlier kind must be to win (10%) |
 | `min_file_bytes`, `max_file_bytes` | healthy file size range (128–512 MiB) |
 | `min_healthy_bytes_share`, `max_small_file_share` | the file-size check on partition specs (85%, 50%) |
-| `max_partition_fields` | fields per partition spec (2; 1 turns two-field specs off) |
+| `max_partition_fields` | fields per partition spec (2; 1 turns multi-field specs off; 3+ allowed) |
 | `max_multi_field_specs`, `pairs_per_column_pair` | how many two-field specs are considered (6, 2 per column pair) |
+| `row_group_pruning` | credit row-group skipping inside files, from Parquet footers (off) |
+| `max_footer_reads`, `rows_per_row_group` | footers read for the baseline (2,000, largest files first); row-group size for shadow files (default: learned from the footers) |
 | `window_days` | the window for write intensity and query weights |
 | `dynamic_filter_scope` | what join filters can prune: `partition`, `stats`, or `auto` (from the dialect) |
+
+The cost factors can be measured instead of assumed: `latency.calibrate(engine, table,
+layouts)` times a full scan and a rewrite in each layout kind, and `Calibration.apply(cfg)`
+returns the config with the measured factors. See [Latency and cost](latency.md).
 
 `AdvisorConfig.scaled_to(file_bytes)` shrinks the file-size guardrails for small test
 tables: `file_bytes` plays the role of 512 MiB. The math behind each setting is in

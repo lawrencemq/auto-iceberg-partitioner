@@ -18,6 +18,7 @@ import random
 import re
 import shutil
 import tempfile
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -163,6 +164,19 @@ def _iceberg_schema(data: pa.Table):
     return Catalog._convert_schema_if_needed(data.schema)
 
 
+def column_at(data: pa.Table, path: str) -> pa.ChunkedArray:
+    """A column by lower-case dotted path, reaching into struct children."""
+    import pyarrow.compute as pc
+
+    parts = path.split(".")
+    top = next(n for n in data.column_names if n.lower() == parts[0])
+    col = data.column(top)
+    for part in parts[1:]:
+        names = [col.type.field(i).name for i in range(col.type.num_fields)]
+        col = pc.struct_field(col, [next(i for i, n in enumerate(names) if n.lower() == part)])
+    return col
+
+
 def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = None) -> pa.Table:
     """Order rows as a writer for ``layout`` would. Linear sorts go through DuckDB ORDER BY
     (independent of this library); z-order uses the library's z-order key."""
@@ -178,16 +192,16 @@ def order_for_layout(data: pa.Table, layout: Layout | None, con: Any | None = No
         try:
             # DuckDB computes the order only; rows are taken from the original Arrow data so
             # types DuckDB would convert on the way back (e.g. arrow.uuid) are preserved.
-            keys = data.select(list(s.columns)).append_column(
-                "_aip_row", pa.array(np.arange(data.num_rows, dtype=np.int64)))
+            keys = pa.table({f"k{i}": column_at(data, c) for i, c in enumerate(s.columns)})
+            keys = keys.append_column("_aip_row", pa.array(np.arange(data.num_rows, dtype=np.int64)))
             cur.register("_aip_src", keys)
-            cols = ", ".join(f'"{c}" NULLS LAST' for c in s.columns)
+            cols = ", ".join(f'"k{i}" NULLS LAST' for i in range(len(s.columns)))
             order = _fetch(cur.execute(f"SELECT _aip_row FROM _aip_src ORDER BY {cols}, _aip_row"))
         finally:
             cur.close()
         return data.take(order.column(0))
     types = column_types(_iceberg_schema(data))
-    cols = {c: V.encode_array(data.column(c), types[c]) for c in s.columns}
+    cols = {c: V.encode_array(column_at(data, c), types[c]) for c in s.columns}
     order = layout_order(Layout((), s), cols, types)[0]
     return data.take(pa.array(order))
 
@@ -200,6 +214,7 @@ def write_table(
     target_file_size_bytes: int | None = None,
     con: Any | None = None,
     rows_per_file: float | None = None,
+    rows_per_row_group: int | None = None,
 ):
     """(Re)create ``identifier`` holding ``data`` physically laid out as ``layout``.
 
@@ -228,7 +243,7 @@ def write_table(
             src = schema.find_field(pf.column)
             name, _ = parse_transform(pf.transform)
             fields.append(PartitionField(src.field_id, 1000 + i, _iceberg_transform(pf.transform),
-                                         f"{pf.column}_{name}"))
+                                         f"{pf.column.replace('.', '_')}_{name}"))
         spec = PartitionSpec(*fields)
     if layout is not None and layout.sort is not None and (
         layout.sort.strategy == "linear" or len(layout.sort.columns) == 1
@@ -238,6 +253,8 @@ def write_table(
     props = {}
     if target_file_size_bytes:
         props["write.target-file-size-bytes"] = str(int(target_file_size_bytes))
+    if rows_per_row_group:
+        props["write.parquet.row-group-limit"] = str(int(rows_per_row_group))
     table = catalog.create_table(identifier, schema=schema, partition_spec=spec, sort_order=sort,
                                  properties=props)
     arrow_schema = table.schema().as_arrow()
@@ -269,6 +286,96 @@ def measure_pruning(table: Any, workload: Workload) -> GroundTruth:
         bf.append(sum(t.file.file_size_in_bytes for t in tasks) / total if total else 1.0)
         fr.append(len(tasks))
     return GroundTruth(np.array(bf), np.array(fr, dtype=np.float64), len(all_tasks))
+
+
+def measure_row_groups(table: Any, workload: Workload) -> GroundTruth:
+    """Per-scan bytes read fraction with row-group skipping, independent of this library's
+    model: files come from pyiceberg's planner, and the row groups read from each are those
+    pyarrow's own Parquet statistics filter keeps (``ParquetFileFragment.split_by_row_group``).
+    A row group's bytes are its compressed column chunks, scaled to the file's size."""
+    import pyarrow.dataset as ds
+    import pyarrow.fs as pafs
+    import pyarrow.parquet as pq
+
+    types = column_types(table.schema())
+    all_tasks = list(table.scan().plan_files())
+    total = float(sum(t.file.file_size_in_bytes for t in all_tasks))
+    fmt = ds.ParquetFileFormat()
+    frags: dict[str, tuple[Any, np.ndarray]] = {}
+
+    def fragment(task):
+        path = task.file.file_path
+        if path not in frags:
+            local = urllib.parse.urlparse(path).path if path.startswith("file:") else path
+            frag = fmt.make_fragment(local, filesystem=pafs.LocalFileSystem())
+            md = pq.ParquetFile(local).metadata
+            sizes = np.array([sum(md.row_group(r).column(j).total_compressed_size
+                                  for j in range(md.num_columns)) for r in range(md.num_row_groups)], float)
+            frags[path] = (frag, sizes * task.file.file_size_in_bytes / max(sizes.sum(), 1.0))
+        return frags[path]
+
+    bf, fr = [], []
+    for scan in workload.scans:
+        tasks = list(table.scan(row_filter=scan_expression(scan.predicates, types)).plan_files())
+        read = 0.0
+        for task in tasks:
+            frag, sizes = fragment(task)
+            expr = arrow_expression(scan.predicates, types, frag.physical_schema)
+            if expr is None:
+                read += float(sizes.sum())
+                continue
+            kept = [rg.id for piece in frag.split_by_row_group(filter=expr) for rg in piece.row_groups]
+            read += float(sizes[kept].sum())
+        bf.append(read / total if total else 1.0)
+        fr.append(len(tasks))
+    return GroundTruth(np.array(bf), np.array(fr, dtype=np.float64), len(all_tasks))
+
+
+def arrow_expression(predicates: Sequence[Predicate], types: dict[str, T.IcebergType], schema: pa.Schema):
+    """The conjunction of ``predicates`` as a pyarrow dataset expression over ``schema``."""
+    import pyarrow.dataset as ds
+
+    def resolve(path: str):
+        names, typ = [], None
+        fields = list(schema)
+        for part in path.split("."):
+            f = next((x for x in fields if x.name.lower() == part), None)
+            if f is None:
+                return None, None
+            names.append(f.name)
+            typ = f.type
+            fields = list(typ) if pa.types.is_struct(typ) else []
+        return ds.field(*names), typ
+
+    def lit(v, t, typ):
+        x = V.to_iceberg_literal(v, t)
+        if isinstance(t, T.DateType):
+            x = dt.date.fromisoformat(x)
+        elif V.is_timestamp(t):
+            x = dt.datetime.fromisoformat(x)
+        return pa.scalar(x, type=typ)
+
+    out = None
+    for p in predicates:
+        f, typ = resolve(p.column)
+        if f is None:
+            continue
+        t = types[p.column]
+        if p.op == "is_null":
+            e = f.is_null()
+        elif p.op == "not_null":
+            e = f.is_valid()
+        elif p.op == "starts_with":
+            e = (f >= pa.scalar(p.values[0], typ)) & (f <= pa.scalar(p.values[0] + "\U0010ffff", typ))
+        elif p.op == "in":
+            e = f.isin(pa.array([lit(v, t, typ).as_py() for v in p.values], typ))
+        elif p.op == "between":
+            e = (f >= lit(p.values[0], t, typ)) & (f <= lit(p.values[1], t, typ))
+        else:
+            v = lit(p.values[0], t, typ)
+            e = {"eq": f == v, "lt": f < v, "le": f <= v, "gt": f > v, "ge": f >= v}[p.op]
+        out = e if out is None else out & e
+    return out
 
 
 def _sql_literal(v: float | str, t: T.IcebergType) -> str:

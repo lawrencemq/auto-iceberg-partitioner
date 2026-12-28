@@ -46,7 +46,8 @@ workload.py     SQL -> Scan(predicates, projected columns, weight); constant fol
                 dynamic (semi-join) filters from dimension data
 joins.py        Dimension tables: matching join keys for a dimension filter -> IN / BETWEEN
 values.py       one comparable value domain per column (floats / strings)
-metadata.py     TableProfile: FileSet of per-file bounds, null counts, bucket ids; history; writes
+metadata.py     TableProfile: FileSet of per-file bounds, null counts, bucket ids, delete files
+                (merge-on-read); struct leaves by dotted path; history; writes
 predicates.py   file-level pruning (min/max + bucket projection), row-level masks, pyiceberg exprs
 selectivity.py  sigma(q, c): SampleSelectivity (exact on sample), BoundsSelectivity (manifests)
 transforms.py   Iceberg partition transforms on encoded arrays (Iceberg-spec bucket hashing)
@@ -54,6 +55,8 @@ candidates.py   Eq. 2 scoring, partition / sort candidate generation, heuristic 
 simulate.py     sampling, writer-order simulation, shadow FileSet construction, rank-space
                 imputation of per-file extremes for sparse samples
 replay.py       workload replay -> per-scan bytes/files read and "scans saved"
+rowgroups.py    row-group statistics: Parquet footers for the baseline, simulated row groups
+                in shadow files (opt-in row_group_pruning)
 policy.py       thresholds, write intensity, Eq. 1 cost model, benefit gap
 state.py        FeedbackStore (delta_K, verified flag, change count)
 advisor.py      Advisor / Recommendation: stages 1-7 run once per call
@@ -62,6 +65,8 @@ engines/        Engine interface (write a table in a layout, run DDL, measure sc
                 spark.py (primary: PySpark + Iceberg runtime, files read after runtime
                 filters), duckdb.py (pyiceberg writer + planner), trino.py (client)
 bench.py        DuckDB TPC-H generation, layout materialization, ground-truth pruning
+                (files: pyiceberg planner; row groups: pyarrow statistics filter)
+latency.py      query timing before/after a layout change; cost-factor calibration
 warehouse.py    synthetic retail star schema (all common Iceberg types), backfill / batch /
                 streaming ingestion, templated weighted workload
 ```

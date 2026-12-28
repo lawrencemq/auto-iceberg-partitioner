@@ -37,8 +37,10 @@ class AdvisorConfig:
     # Multi-field partition specs (e.g. ``day(ts), bucket[16](id)``): up to this many fields.
     # Pairs are built only from fields that are healthy on their own, then coarsened until
     # the joint partitions still pass the file-size guardrails. 1 = single-field specs only.
+    # 3 or more extends each accepted spec by one field at a time; a spec must split its
+    # parent further and beat every smaller spec it contains by the simplicity tolerance.
     max_partition_fields: int = 2
-    max_multi_field_specs: int = 6  # across all column pairs
+    max_multi_field_specs: int = 6  # across all column pairs, and as many again per extra field
     pairs_per_column_pair: int = 2  # finest healthy combinations kept per column pair
 
     # --- thresholds (Stage 4)
@@ -89,6 +91,18 @@ class AdvisorConfig:
     """If even the larger files hold fewer rows than this fraction of the target file size,
     the table is treated as streaming-style and candidates are simulated at the target size."""
     seed: int = 0
+
+    # --- row groups (pruning inside files)
+    row_group_pruning: bool = False
+    """Credit row-group skipping inside the files that are read: Parquet readers (Spark's
+    Iceberg reader, DuckDB, Trino) skip row groups whose footer statistics rule a filter out.
+    The baseline reads the footers of up to ``max_footer_reads`` files (one ranged read
+    each); shadow files are cut into row groups of the size those footers show. Off by
+    default: the paper's model, and the cheaper one, works at file level."""
+    max_footer_reads: int = 2_000
+    rows_per_row_group: float | None = None
+    """Rows per row group for shadow files. Default: learned from the footers read, or
+    128 MiB (Iceberg's write.parquet.row-group-size-bytes) at the table's bytes per row."""
 
     # --- cost model (Eq. 1), per kind of layout
     file_open_cost: float = 0.02
