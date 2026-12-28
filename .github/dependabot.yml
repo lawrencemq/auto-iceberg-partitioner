@@ -18,6 +18,10 @@ updates:
     open-pull-requests-limit: 10
     commit-message:
       prefix: "deps"
+    ignore:
+      # Iceberg has no Spark runtime past 4.1 yet; see engines/spark.py _RUNTIMES.
+      - dependency-name: "pyspark"
+        versions: [">=4.2"]
     groups:
       python-minor-and-patch:
         patterns:

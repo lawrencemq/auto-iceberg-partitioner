@@ -59,6 +59,12 @@ All notable changes to this project are documented here. The format follows
 - **Ties** between candidates go to the simpler layout (lower maintenance rank, fewer
   partition fields, fewer columns).
 - **Merge-on-read sizes:** table bytes and rows are reported after deletes (live data).
+- **Dependencies** (#9–#11, #12):
+  - The development lock now uses pyarrow 27.
+  - CI actions were bumped to their current majors.
+  - `pyspark` stays below 4.2 in the `spark` extra, because Iceberg publishes no Spark
+    runtime for 4.2 or later yet.
+  - The Spark CI job now fails, rather than skipping, when Spark with Iceberg cannot start.
 
 ## [0.1.0] - 2026-12-22
 
