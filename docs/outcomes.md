@@ -1,7 +1,7 @@
 # Outcomes
 
 The numbers below come from `experiments/report.py`
-([full report](../experiments/results/report.md)). That script builds each scenario and runs the
+([full report](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/experiments/results/report.md)). That script builds each scenario and runs the
 advisor with the file-size guardrails scaled to the test tables
 (`AdvisorConfig.scaled_to`: each table's full file plays the role of a 512 MiB file). It then physically writes the current layout, the expert single-column key, the
 recommendation and every verified candidate to a local Iceberg catalog, and measures pruning

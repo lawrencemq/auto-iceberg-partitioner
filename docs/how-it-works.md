@@ -13,7 +13,7 @@ flowchart LR
     V --> C{Cost gates<br/>Eq. 1, Eq. 7}
     B --> C
     C --> R[KEEP / CHANGE / REMOVE<br/>+ DDL + explanation]
-    V -. Eq. 6 correction .-> H
+    V -.->|Eq. 6 correction| H
 ```
 
 1. **Telemetry → scans.** Each query is parsed with sqlglot into per-table *scans*.

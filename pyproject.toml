@@ -33,7 +33,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/lawrencemq/auto-iceberg-partitioner"
 Repository = "https://github.com/lawrencemq/auto-iceberg-partitioner"
-Documentation = "https://github.com/lawrencemq/auto-iceberg-partitioner/tree/main/docs"
+Documentation = "https://lawrencemq.github.io/auto-iceberg-partitioner/"
 Issues = "https://github.com/lawrencemq/auto-iceberg-partitioner/issues"
 
 [project.optional-dependencies]
@@ -69,6 +69,10 @@ report = [
 # tests/test_spark.py (skipped without pyspark or Java).
 spark = [
     "auto-iceberg-partitioner[bench,spark]",
+]
+# mkdocs.yml: the documentation site (uv run --group docs mkdocs serve).
+docs = [
+    "mkdocs-material>=9.6",
 ]
 dev = [
     { include-group = "test" },
