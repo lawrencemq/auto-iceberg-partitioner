@@ -46,7 +46,9 @@ bench = [
 
 # PySpark + Iceberg engine (the primary engine); needs Java 17+.
 spark = [
-    "pyspark>=3.4,<4.4",  # Iceberg publishes Spark runtimes up to 4.1
+    # Iceberg publishes Spark runtimes up to 4.1 (engines/spark.py _RUNTIMES). Raise the cap
+    # only together with a new runtime there; Dependabot ignores pyspark >= 4.2 until then.
+    "pyspark>=3.4,<4.2",
 ]
 # Client for an existing Trino server with an Iceberg catalog.
 trino = [

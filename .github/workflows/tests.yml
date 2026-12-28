@@ -57,4 +57,6 @@ jobs:
       - name: Install
         run: uv sync --locked --no-default-groups --group test --group spark
       - name: Test (Spark ground truth)
+        env:
+          AIP_REQUIRE_SPARK: "1"  # fail, not skip, if Spark + Iceberg cannot start
         run: uv run --no-sync pytest -m spark tests/test_spark.py

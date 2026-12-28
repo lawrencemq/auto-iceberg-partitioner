@@ -13,6 +13,7 @@ Central on first use.
 
 from __future__ import annotations
 
+import os
 import shutil
 
 import numpy as np
@@ -49,6 +50,8 @@ def spark(tmp_path_factory):
     try:
         eng = SparkEngine(str(tmp_path_factory.mktemp("spark-warehouse")))
     except Exception as e:  # pragma: no cover - no network for the runtime jar, etc.
+        if os.environ.get("AIP_REQUIRE_SPARK"):  # CI: a Spark job that tests nothing must fail
+            raise
         pytest.skip(f"Spark with Iceberg unavailable: {e}")
     yield eng
     eng.close()

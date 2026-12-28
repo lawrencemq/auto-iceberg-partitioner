@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12'",
@@ -66,7 +66,7 @@ requires-dist = [
     { name = "pyiceberg", specifier = ">=0.9" },
     { name = "pyiceberg", extras = ["sql-sqlite"], marker = "extra == 'bench'", specifier = ">=0.9" },
     { name = "pyiceberg-core", marker = "extra == 'bench'", specifier = ">=0.4" },
-    { name = "pyspark", marker = "extra == 'spark'", specifier = ">=3.4,<4.4" },
+    { name = "pyspark", marker = "extra == 'spark'", specifier = ">=3.4,<4.2" },
     { name = "sqlglot", specifier = ">=25" },
     { name = "trino", marker = "extra == 'trino'", specifier = ">=0.330" },
 ]
@@ -1654,12 +1654,12 @@ wheels = [
 
 [[package]]
 name = "pyspark"
-version = "4.3.0"
+version = "4.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "py4j" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/b2/4e28aaffe28db4745ac5df3ee9115719c1b5da5cce4106bee99c82d1eb2c/pyspark-4.3.0.tar.gz", hash = "sha256:e8c517948eff7088a7aa07449aa8eafa4a15a8d50319de2525a6fd26622476c6", size = 455910862, upload-time = "2026-10-30T15:30:57.079Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/d6/46ba9775802e578eb853bca200bf079327a2e8bb801684913041400ee287/pyspark-4.1.4.tar.gz", hash = "sha256:bcbd5e18690cf79d438e97210ad06fb8d451a251bb77becc2b0418868d2acd73", size = 455589214, upload-time = "2026-10-27T18:17:29.272Z" }
 
 [[package]]
 name = "pytest"
