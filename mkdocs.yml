@@ -11,6 +11,7 @@ copyright: Apache License 2.0
 
 theme:
   name: material
+  custom_dir: overrides  # main.html: Google Search Console verification tag
   features:
     - navigation.instant
     - navigation.sections
