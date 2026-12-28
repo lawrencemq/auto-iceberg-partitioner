@@ -65,6 +65,10 @@ All notable changes to this project are documented here. The format follows
   - `pyspark` stays below 4.2 in the `spark` extra, because Iceberg publishes no Spark
     runtime for 4.2 or later yet.
   - The Spark CI job now fails, rather than skipping, when Spark with Iceberg cannot start.
+- **Releases are published by pushing a `vX.Y.Z` tag** (#13). The publish workflow:
+  - checks the tag against the version, `main` and `CHANGELOG.md`;
+  - runs the test suite;
+  - publishes to PyPI and creates the GitHub release with the changelog section as notes.
 
 ## [0.1.0] - 2026-12-22
 

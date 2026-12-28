@@ -46,11 +46,29 @@ One-time setup:
 
 Each release:
 
-1. Bump `version` in `pyproject.toml`, run `uv lock`, and merge to `main`.
+1. Bump the version (`uv version X.Y.Z`, which updates `pyproject.toml` and `uv.lock`, plus
+   `__version__` in `src/auto_iceberg_partitioner/__init__.py`), add a `## [X.Y.Z]` section to
+   `CHANGELOG.md`, and merge to `main`.
 2. Optional dry run: *Actions → publish → Run workflow* publishes to TestPyPI; then
    `pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ auto-iceberg-partitioner`.
-3. Create a GitHub release with tag `vX.Y.Z` matching the version. The workflow builds,
-   checks the tag against the version, runs `twine check`, smoke-tests the wheel and
-   publishes to PyPI.
+3. Tag the merged commit and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+   The tag push runs `publish.yml`, which stops before publishing anything if:
+   - the tag does not match the package version;
+   - the tagged commit is not on `main`;
+   - `CHANGELOG.md` has no section for the version;
+   - the test suite (`tests.yml`, Spark included) fails.
+
+   Then it builds, runs `twine check`, smoke-tests the wheel and publishes to PyPI. Last, it
+   creates the GitHub release, with the changelog section as notes and the wheel and sdist
+   attached. A tag with letters in its version (`v0.3.0rc1`) becomes a pre-release.
+
+A wrong tag can be deleted (`git push --delete origin vX.Y.Z`) as long as the workflow
+failed before publishing.
 
 A version can be uploaded to PyPI only once, even if it is later deleted.
