@@ -65,7 +65,7 @@ one day. Partitioning on both lets the engine skip files on either filter.
   one field gets within 2% of the pair (`simplicity_tolerance`), the single field wins.
 
 Measured on physically rewritten tables (`experiments/multi_field.py`,
-[full results](../experiments/results/multi_field.md)):
+[full results](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/experiments/results/multi_field.md)):
 
 ![Two partition fields vs. one, measured](img/multi_field.png)
 

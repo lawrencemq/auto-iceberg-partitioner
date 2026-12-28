@@ -28,7 +28,7 @@ layout change and to calibrate the cost factors. `DuckDBEngine.row_groups_scanne
 row groups DuckDB's Parquet reader reads over `iceberg_scan`, a check on the row-group model.
 
 **What Spark taught the model.** Results from `experiments/spark_engine.py`
-([full results](../experiments/results/spark.md)), on 500k retail sales rows written by Spark:
+([full results](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/experiments/results/spark.md)), on 500k retail sales rows written by Spark:
 
 - **Static filters.** Spark read exactly the files pyiceberg's planner kept, for 42 of 42
   queries.

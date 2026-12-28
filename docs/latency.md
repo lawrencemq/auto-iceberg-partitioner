@@ -57,7 +57,7 @@ own files.
 
 `experiments/latency.py` runs this on local Spark with 3 million time-ordered events
 (57 MiB in 55 files, row groups of about an eighth of a file;
-[full results](../experiments/results/latency.md)):
+[full results](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/experiments/results/latency.md)):
 
 ![Latency before and after, and measured cost factors](img/latency.png)
 

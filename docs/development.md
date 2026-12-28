@@ -29,6 +29,20 @@ If DuckDB cannot download its `tpch` extension itself, for example behind an HTT
 Python 3.10 is not supported: it reached end of life in October 2026, and current numpy,
 pyarrow and duckdb releases require 3.11 or newer.
 
+## Documentation site
+
+`mkdocs.yml` builds `docs/` into the site at
+<https://lawrencemq.github.io/auto-iceberg-partitioner/>, with Material for MkDocs.
+`.github/workflows/docs.yml` builds it with `--strict` on pull requests that touch the docs
+and deploys it to GitHub Pages on every push to `main`. To preview locally:
+
+```bash
+uv run --group docs mkdocs serve   # http://127.0.0.1:8000, reloads on save
+```
+
+Links to files outside `docs/` (experiments, the changelog) must be full GitHub URLs, so
+they work both on GitHub and on the site. A broken link fails the strict build.
+
 ## Releasing to PyPI
 
 `.github/workflows/publish.yml` publishes with PyPI

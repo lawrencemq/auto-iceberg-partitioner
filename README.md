@@ -96,6 +96,9 @@ More options are in [Configuration](https://github.com/lawrencemq/auto-iceberg-p
 
 ## Documentation
 
+The documentation is also published as a website:
+[lawrencemq.github.io/auto-iceberg-partitioner](https://lawrencemq.github.io/auto-iceberg-partitioner/).
+
 - [Why](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/why.md) · [How it works](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/how-it-works.md) · [Partition specs](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/partitioning.md) · [Configuration](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/configuration.md)
 - [Engines](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/engines.md): Spark (primary), DuckDB and Trino
 - [Outcomes](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/outcomes.md) · [Latency and cost](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/latency.md) · [The math](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/math.md) · [Testing](https://github.com/lawrencemq/auto-iceberg-partitioner/blob/main/docs/testing.md)
