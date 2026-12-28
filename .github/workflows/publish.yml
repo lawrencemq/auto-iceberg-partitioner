@@ -1,33 +1,80 @@
 name: publish
 
-# Publishes to PyPI with Trusted Publishing (OIDC): no API tokens are stored.
-#   - Publishing a GitHub release tagged vX.Y.Z  -> PyPI
-#   - Running this workflow by hand              -> TestPyPI (a dry run)
+# Releases are driven by tags. Pushing a tag vX.Y.Z:
+#   1. checks it matches the package version, sits on main and has a CHANGELOG section;
+#   2. runs the full test suite (tests.yml);
+#   3. builds, checks and smoke-tests the distributions;
+#   4. publishes to PyPI with Trusted Publishing (OIDC: no API tokens are stored);
+#   5. creates the GitHub release, with the CHANGELOG section as notes and the files attached.
+# Running this workflow by hand (Actions -> publish -> Run workflow) publishes to TestPyPI.
+#
+#   git switch main && git pull
+#   git tag v0.2.0 && git push origin v0.2.0
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  check:
+    name: Check the tag
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # main's history, for the ancestry check
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - name: Tag matches the package version
+        run: |
+          version=$(uv version --short)
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version v${version} (pyproject.toml)"
+            exit 1
+          fi
+      - name: Tagged commit is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on main; tag a commit that has been merged"
+            exit 1
+          fi
+      - name: CHANGELOG has a section for the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no '## [${version}]' section"
+            exit 1
+          fi
+          cat notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+
+  tests:
+    name: Tests
+    if: github.event_name == 'push'
+    needs: check
+    uses: ./.github/workflows/tests.yml
+
   build:
     name: Build distributions
+    needs: [check, tests]
+    # also on workflow_dispatch, where check and tests are skipped
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
-      - name: Check the tag matches the package version
-        if: github.event_name == 'release'
-        run: |
-          version=$(uv version --short)
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "Release tag ${GITHUB_REF_NAME} does not match package version v${version}" >&2
-            exit 1
-          fi
       - name: Build sdist and wheel
         run: uv build
       - name: Check metadata
@@ -36,7 +83,7 @@ jobs:
         run: |
           uv venv /tmp/smoke
           uv pip install --python /tmp/smoke dist/*.whl
-          /tmp/smoke/bin/python -c "import auto_iceberg_partitioner as a; print(a.Advisor, a.AdvisorConfig)"
+          /tmp/smoke/bin/python -c "import auto_iceberg_partitioner as a; print(a.__version__, a.Advisor, a.AdvisorConfig)"
       - uses: actions/upload-artifact@v7
         with:
           name: dist
@@ -63,7 +110,7 @@ jobs:
 
   pypi:
     name: Publish to PyPI
-    if: github.event_name == 'release'
+    if: github.event_name == 'push'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -77,3 +124,32 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: Create the GitHub release
+    if: github.event_name == 'push'
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          pre=""
+          case "${tag#v}" in *[a-z]*) pre="--prerelease" ;; esac  # e.g. v0.3.0rc1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --verify-tag --title "$tag" --notes-file notes.md $pre
+          fi
